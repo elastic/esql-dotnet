@@ -67,6 +67,9 @@ public sealed class EsqlQuery(
 	/// </summary>
 	internal IReadOnlyList<SourceMember> SourceMembers { get; set; } = [];
 
+	/// <summary>True when the query reads <c>_source</c>, which its <c>FROM</c> then has to request.</summary>
+	internal bool ReadsSource { get; set; }
+
 	/// <summary>
 	/// Get the source command (e.g. FROM, ROW, etc.) if present.
 	/// </summary>

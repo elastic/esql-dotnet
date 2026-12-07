@@ -84,7 +84,8 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 			executorOptions: Context.ExecutorOptions
 		)
 		{
-			SourceMembers = [.. Context.SourceMembers]
+			SourceMembers = [.. Context.SourceMembers],
+			ReadsSource = Context.ReadsSource
 		};
 	}
 

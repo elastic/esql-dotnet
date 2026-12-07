@@ -15,6 +15,7 @@ using Elastic.Esql.Extensions;
 using Elastic.Esql.Generation;
 using Elastic.Esql.Materialization;
 using Elastic.Esql.QueryModel;
+using Elastic.Esql.QueryModel.Commands;
 using Elastic.Esql.Translation;
 using Elastic.Esql.Validation;
 
@@ -203,7 +204,27 @@ public sealed class EsqlQueryProvider : IQueryProvider
 
 		var intercepted = Interceptor.Intercept(query);
 		intercepted.SourceMembers = query.SourceMembers;
-		return intercepted;
+		intercepted.ReadsSource = query.ReadsSource;
+		return query.ReadsSource ? WithSourceRequested(intercepted) : intercepted;
+	}
+
+	/// <summary>
+	/// A query that reads <c>_source</c>, with <c>METADATA _source</c> on its <c>FROM</c>: an interceptor may have added
+	/// the <c>FROM</c> after translation, or replaced it with one that does not request it.
+	/// </summary>
+	private static EsqlQuery WithSourceRequested(EsqlQuery query)
+	{
+		var commands = query.Commands.ToList();
+		var fromIndex = commands.FindIndex(command => command is FromCommand);
+		if (fromIndex < 0 || commands[fromIndex] is not FromCommand from || (from.Metadata & MetadataField.Source) != 0)
+			return query;
+
+		commands[fromIndex] = new FromCommand(from.IndexPattern, from.Metadata | MetadataField.Source);
+
+		var requested = query.WithCommands(commands);
+		requested.SourceMembers = query.SourceMembers;
+		requested.ReadsSource = true;
+		return requested;
 	}
 
 	/// <summary>Submits an async ES|QL query from a LINQ expression. Used by extension methods.</summary>

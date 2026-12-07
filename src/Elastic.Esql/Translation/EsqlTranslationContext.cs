@@ -103,8 +103,15 @@ internal sealed class EsqlTranslationContext
 	}
 
 	/// <summary>
+	/// True once the query reads <c>_source</c>: an interceptor that adds or replaces the <c>FROM</c> after
+	/// translation then gets <c>METADATA _source</c> on it as well.
+	/// </summary>
+	public bool ReadsSource { get; private set; }
+
+	/// <summary>
 	/// Requests <c>METADATA _source</c> for a projection that reads the document, and returns its name.
-	/// <c>_source</c> is added to the <c>FROM</c> command when it was not requested there. Either way the document has to be in the rows still:
+	/// <c>_source</c> is added to the <c>FROM</c> command when it was not requested there, or to the one an
+	/// interceptor adds when the query has none yet. Either way the document has to be in the rows still:
 	/// a <c>KEEP</c> without it, a <c>DROP</c> or <c>RENAME</c> of it, a <c>STATS</c>, or a <c>FORK</c>
 	/// branch that does one of these, leaves the projection nothing to read, and is refused.
 	/// </summary>
@@ -133,11 +140,11 @@ internal sealed class EsqlTranslationContext
 		}
 
 		var fromIndex = Commands.FindIndex(command => command is FromCommand);
-		if (fromIndex < 0)
+		if (fromIndex < 0 && Commands.OfType<SourceCommand>().Any())
 			throw new NotSupportedException($"{sourceAs} reads the document's _source, which only a FROM command provides.");
 
-		var from = (FromCommand)Commands[fromIndex];
-		var requested = (from.Metadata & MetadataField.Source) != 0;
+		var from = fromIndex < 0 ? null : (FromCommand)Commands[fromIndex];
+		var requested = from is not null && (from.Metadata & MetadataField.Source) != 0;
 
 		var removedBy = FindCommandRemovingSource(Commands.Skip(fromIndex + 1));
 		if (removedBy is not null)
@@ -149,10 +156,12 @@ internal sealed class EsqlTranslationContext
 					+ $"Request {nameof(MetadataField)}.{nameof(MetadataField.Source)} on From and keep it, or read the document before it.");
 		}
 
-		if (!requested)
+		// without a FROM yet, an interceptor adds it after translation, and _source with it
+		if (from is not null && !requested)
 			Commands[fromIndex] = new FromCommand(from.IndexPattern, from.Metadata | MetadataField.Source);
 
 		ActiveMetadata |= MetadataField.Source;
+		ReadsSource = true;
 		return sourceName;
 	}
 
