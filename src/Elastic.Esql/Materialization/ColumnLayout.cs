@@ -243,29 +243,26 @@ internal sealed class ColumnLayout
 				foreach (var segment in member.Path)
 					node = node.Child(segment);
 
-				node.Bindings.Add(new SourceBinding(BuildPrefixBytes(member.Name), MemberContract(typeInfo, member.Name, options)));
+				node.Bindings.Add(new SourceBinding(BuildPrefixBytes(member.Name), MemberShape(plan, typeInfo, member.Name)));
 			}
 		}
 
 		leaf.SourceRead = plan;
 	}
 
-	/// <summary>
-	/// The contract of the row member with the JSON name <paramref name="jsonName"/>, or null when the value is to be copied
-	/// as the document holds it: the member is not on the contract, or a converter of its own reads it.
-	/// </summary>
-	private static JsonTypeInfo? MemberContract(JsonTypeInfo? typeInfo, string jsonName, JsonSerializerOptions options)
+	/// <summary>The shape of the row member with the JSON name <paramref name="jsonName"/>; a copy when the row's contract has no such member.</summary>
+	private static SourceValueShape MemberShape(SourceReadPlan plan, JsonTypeInfo? typeInfo, string jsonName)
 	{
 		if (typeInfo is null)
-			return null;
+			return SourceValueShape.Copy;
 
 		foreach (var prop in typeInfo.Properties)
 		{
 			if (string.Equals(prop.Name, jsonName, StringComparison.Ordinal))
-				return prop.CustomConverter is null ? options.GetTypeInfo(prop.PropertyType) : null;
+				return plan.ShapeOf(prop);
 		}
 
-		return null;
+		return SourceValueShape.Copy;
 	}
 
 	private static bool HasPropertyWithJsonName(JsonTypeInfo typeInfo, string jsonName)

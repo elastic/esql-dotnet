@@ -391,4 +391,17 @@ public class SourceMemberMaterializationTests
 		_ = row.First!.Sku.Should().Be("f");
 		_ = row.NoteText.Should().Be("dotted");
 	}
+
+	[Test]
+	public void Query_ASingleValueForAJsonArrayMember_IsWrappedAsTheColumnsWrapIt()
+	{
+		// JsonArray has no collection contract, but its converter takes only an array: the columns wrap a single value too
+		var document = Orders(Document("""{"reference":"A1","tags":"x"}""")).From("orders", MetadataField.Source).AsDocuments().ToList()[0];
+		var member = Orders(Response("""{"tags":"y"}""")).From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Tags = EsqlMetadata.SourceAs(o.Tags) })
+			.ToList()[0];
+
+		_ = document.Tags!.ToJsonString().Should().Be("""["x"]""");
+		_ = member.Tags!.ToJsonString().Should().Be("""["y"]""");
+	}
 }

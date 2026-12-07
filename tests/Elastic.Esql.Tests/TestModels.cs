@@ -1180,6 +1180,8 @@ public class SourcedOrder
 
 	[JsonPropertyName("note.text")]
 	public string? NoteText { get; set; }
+
+	public JsonArray? Tags { get; set; }
 }
 
 /// <summary>The projection of an order, with members read from the columns or from <c>_source</c>.</summary>
@@ -1202,4 +1204,6 @@ public class SourcedOrderDto
 	public byte[]? Scan { get; set; }
 
 	public string? NoteText { get; set; }
+
+	public JsonArray? Tags { get; set; }
 }

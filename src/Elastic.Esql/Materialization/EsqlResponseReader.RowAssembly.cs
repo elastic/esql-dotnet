@@ -384,8 +384,8 @@ internal sealed partial class EsqlResponseReader
 		reader.TokenType != JsonTokenType.StartObject
 			? reader.TrySkip()
 			: plan.IsWholeRow
-				? TryWriteShapedProperties(ref reader, source, plan.Row, plan.IgnoreCase, row, ref needsComma)
-				: TryWriteSourceLevel(ref reader, source, plan.Members, plan.IgnoreCase, row, ref needsComma);
+				? TryWriteShapedProperties(ref reader, source, plan.Row, plan, row, ref needsComma)
+				: TryWriteSourceLevel(ref reader, source, plan.Members, plan, row, ref needsComma);
 
 	/// <summary>
 	/// Walks one object of the document along the declared paths: a property that is the end of a path is
@@ -395,7 +395,7 @@ internal sealed partial class EsqlResponseReader
 		ref Utf8JsonReader reader,
 		in ReadOnlySequence<byte> source,
 		SourcePathNode level,
-		bool ignoreCase,
+		SourceReadPlan plan,
 		PooledBufferWriter row,
 		ref bool needsComma)
 	{
@@ -407,7 +407,7 @@ internal sealed partial class EsqlResponseReader
 			if (reader.TokenType == JsonTokenType.EndObject)
 				return true;
 
-			var node = FindChild(ref reader, level, ignoreCase);
+			var node = FindChild(ref reader, level, plan.IgnoreCase);
 
 			if (!reader.Read())
 				return false;
@@ -427,7 +427,7 @@ internal sealed partial class EsqlResponseReader
 				needsComma = true;
 
 				row.Write(binding.PrefixBytes);
-				if (!TryWriteShapedValue(ref reader, source, binding.Target, ignoreCase, row))
+				if (!TryWriteShapedValue(ref reader, source, binding.Shape, plan, row))
 					return false;
 				continue;
 			}
@@ -436,7 +436,7 @@ internal sealed partial class EsqlResponseReader
 			{
 				if (reader.TokenType == JsonTokenType.StartObject)
 				{
-					if (!TryWriteSourceLevel(ref reader, source, node, ignoreCase, row, ref needsComma))
+					if (!TryWriteSourceLevel(ref reader, source, node, plan, row, ref needsComma))
 						return false;
 				}
 				else if (!reader.TrySkip())
@@ -458,7 +458,7 @@ internal sealed partial class EsqlResponseReader
 
 				row.Write(binding.PrefixBytes);
 				var valueReader = new Utf8JsonReader(value);
-				if (!valueReader.Read() || !TryWriteShapedValue(ref valueReader, value, binding.Target, ignoreCase, row))
+				if (!valueReader.Read() || !TryWriteShapedValue(ref valueReader, value, binding.Shape, plan, row))
 					throw new JsonException("The _source column holds an incomplete value.");
 			}
 
@@ -468,7 +468,7 @@ internal sealed partial class EsqlResponseReader
 				if (!valueReader.Read())
 					throw new JsonException("The _source column holds an incomplete value.");
 				if (valueReader.TokenType == JsonTokenType.StartObject
-					&& !TryWriteSourceLevel(ref valueReader, value, node, ignoreCase, row, ref needsComma))
+					&& !TryWriteSourceLevel(ref valueReader, value, node, plan, row, ref needsComma))
 					throw new JsonException("The _source column holds an incomplete value.");
 			}
 		}
@@ -497,40 +497,52 @@ internal sealed partial class EsqlResponseReader
 	}
 
 	/// <summary>
-	/// Writes the value the reader is positioned on, shaped by <paramref name="contract"/>: an object is walked
-	/// against the contract's properties, a collection's elements against its element contract, and a single
-	/// value where the contract has a collection is written as a list of one. Any other value, and any value
-	/// without a contract, is copied as the document holds it.
+	/// Writes the value the reader is positioned on, as <paramref name="shape"/> says: an object is walked against its
+	/// contract's properties, a collection's elements against the shape of its element, and a single value where the
+	/// contract has a collection is written as a list of one. Any other value is copied as the document holds it, and
+	/// wrapped in a list where the columns would wrap it.
 	/// </summary>
 	private static bool TryWriteShapedValue(
 		ref Utf8JsonReader reader,
 		in ReadOnlySequence<byte> source,
-		JsonTypeInfo? contract,
-		bool ignoreCase,
+		SourceValueShape shape,
+		SourceReadPlan plan,
 		PooledBufferWriter row)
 	{
-		if (contract is null || reader.TokenType == JsonTokenType.Null)
+		if (reader.TokenType == JsonTokenType.Null)
 			return TryCopyCurrentValue(ref reader, source, row);
 
-		if (contract.Kind == JsonTypeInfoKind.Object && reader.TokenType == JsonTokenType.StartObject)
+		if (shape.Contract is not { } contract)
 		{
+			if (!shape.WrapsSingleValue || reader.TokenType == JsonTokenType.StartArray)
+				return TryCopyCurrentValue(ref reader, source, row);
+
+			row.Write((byte)'[');
+			if (!TryCopyCurrentValue(ref reader, source, row))
+				return false;
+			row.Write((byte)']');
+			return true;
+		}
+
+		if (contract.Kind == JsonTypeInfoKind.Object)
+		{
+			if (reader.TokenType != JsonTokenType.StartObject)
+				return TryCopyCurrentValue(ref reader, source, row);
+
 			row.Write((byte)'{');
 			var needsComma = false;
-			if (!TryWriteShapedProperties(ref reader, source, contract, ignoreCase, row, ref needsComma))
+			if (!TryWriteShapedProperties(ref reader, source, contract, plan, row, ref needsComma))
 				return false;
 			row.Write((byte)'}');
 			return true;
 		}
 
-		if (contract.Kind != JsonTypeInfoKind.Enumerable || contract.ElementType is not { } elementType)
-			return TryCopyCurrentValue(ref reader, source, row);
-
-		var element = ElementContract(contract, elementType);
+		var element = plan.ElementOf(contract);
 		row.Write((byte)'[');
 		if (reader.TokenType != JsonTokenType.StartArray)
 		{
 			// Elasticsearch takes a single value where the mapping holds several
-			if (!TryWriteShapedValue(ref reader, source, element, ignoreCase, row))
+			if (!TryWriteShapedValue(ref reader, source, element, plan, row))
 				return false;
 			row.Write((byte)']');
 			return true;
@@ -546,7 +558,7 @@ internal sealed partial class EsqlResponseReader
 			if (!first)
 				row.Write((byte)',');
 			first = false;
-			if (!TryWriteShapedValue(ref reader, source, element, ignoreCase, row))
+			if (!TryWriteShapedValue(ref reader, source, element, plan, row))
 				return false;
 		}
 
@@ -564,7 +576,7 @@ internal sealed partial class EsqlResponseReader
 		ref Utf8JsonReader reader,
 		in ReadOnlySequence<byte> source,
 		JsonTypeInfo? contract,
-		bool ignoreCase,
+		SourceReadPlan plan,
 		PooledBufferWriter row,
 		ref bool needsComma)
 	{
@@ -576,7 +588,7 @@ internal sealed partial class EsqlResponseReader
 			if (reader.TokenType == JsonTokenType.EndObject)
 				return true;
 
-			var property = contract is null ? null : FindProperty(ref reader, contract, ignoreCase);
+			var property = contract is null ? null : FindProperty(ref reader, contract, plan.IgnoreCase);
 
 			// the name as the document writes it, escapes included
 			var nameIsSequence = reader.HasValueSequence;
@@ -600,10 +612,8 @@ internal sealed partial class EsqlResponseReader
 				row.Write(nameSpan);
 			row.Write("\":"u8);
 
-			var valueContract = property is null || property.CustomConverter is not null
-				? null
-				: contract!.Options.GetTypeInfo(property.PropertyType);
-			if (!TryWriteShapedValue(ref reader, source, valueContract, ignoreCase, row))
+			var shape = property is null ? SourceValueShape.Copy : plan.ShapeOf(property);
+			if (!TryWriteShapedValue(ref reader, source, shape, plan, row))
 				return false;
 		}
 	}
@@ -629,9 +639,6 @@ internal sealed partial class EsqlResponseReader
 
 		return null;
 	}
-
-	private static JsonTypeInfo? ElementContract(JsonTypeInfo collection, Type elementType) =>
-		elementType == typeof(object) ? null : collection.Options.GetTypeInfo(elementType);
 
 	private static bool TryCopyScalarValue(ref Utf8JsonReader reader, in ReadOnlySequence<byte> source, RowAssemblyBuffers buffers)
 	{
