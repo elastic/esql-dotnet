@@ -378,4 +378,31 @@ public class SourceMemberProjectionTests : EsqlTestBase
 
 		_ = esql.Should().StartWith("FROM logs METADATA _source").And.EndWith("| KEEP _source".NativeLineEndings());
 	}
+
+	[Test]
+	public void Select_TheSourcePropertyWithoutTheFlag_RequestsIt()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new { o.Reference, Doc = EsqlMetadata.Source })
+			.ToString();
+
+		_ = esql.Should().StartWith("FROM orders METADATA _source");
+	}
+
+	[Test]
+	public void Select_TheSourcePropertyBesideAMemberFromTheDocument_DoesNotDependOnTheirOrder()
+	{
+		var sourceFirst = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new { Doc = EsqlMetadata.Source, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.ToString();
+		var memberFirst = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new { Lines = EsqlMetadata.SourceAs(o.Lines), Doc = EsqlMetadata.Source })
+			.ToString();
+
+		_ = sourceFirst.Should().StartWith("FROM orders METADATA _source");
+		_ = memberFirst.Should().StartWith("FROM orders METADATA _source");
+	}
 }

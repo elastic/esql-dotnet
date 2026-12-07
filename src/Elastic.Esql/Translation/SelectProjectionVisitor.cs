@@ -131,6 +131,24 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 		}
 	}
 
+	/// <summary>
+	/// The column of an <c>EsqlMetadata</c> member in a projection. <c>_source</c> is requested for the projection as for
+	/// <c>SourceAs</c>, so that it does not depend on the flag on <c>From</c> or on the order of the members.
+	/// </summary>
+	private string ResolveMetadataMember(string memberName) =>
+		memberName == nameof(EsqlMetadata.Source)
+			? ResolveSourceMetadata()
+			: _context.ResolveMetadataMemberOrThrow(memberName);
+
+	/// <summary>
+	/// <c>_source</c> as a column of the projection. Inside a <c>FORK</c> branch it is what the rows inherit; elsewhere
+	/// it is requested on the <c>FROM</c>.
+	/// </summary>
+	private string ResolveSourceMetadata() =>
+		_context.InsideForkBranch
+			? _context.ResolveMetadataMemberOrThrow(nameof(EsqlMetadata.Source))
+			: _context.RequestSourceOrThrow(bindsRowMembers: false);
+
 	private ProjectionResult TranslateCore(Action classifyMembers)
 	{
 		// only the last projection's members reach the result row
@@ -291,7 +309,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 		// Top-level EsqlMetadata.X access in a projection (rare; usually appears inside a NewExpression)
 		if (node.Expression is null && node.Member.DeclaringType == typeof(EsqlMetadata))
 		{
-			var metaName = _context.ResolveMetadataMemberOrThrow(node.Member.Name);
+			var metaName = ResolveMetadataMember(node.Member.Name);
 			_projections.Add(new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null));
 			return node;
 		}
@@ -347,7 +365,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 		if (sourceExpression is MemberExpression { Expression: null, Member: { } metaMember }
 			&& metaMember.DeclaringType == typeof(EsqlMetadata))
 		{
-			var metaName = _context.ResolveMetadataMemberOrThrow(metaMember.Name);
+			var metaName = ResolveMetadataMember(metaMember.Name);
 			_projections.Add(metaName == resultField
 				? new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null)
 				: new ProjectionEntry(ProjectionKind.Rename, resultField, metaName, null));
@@ -406,7 +424,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 			}
 			&& sourceAsDecl == typeof(EsqlMetadata))
 		{
-			var metaName = _context.RequestSourceOrThrow(bindsRowMembers: false);
+			var metaName = ResolveSourceMetadata();
 			_projections.Add(metaName == resultField
 				? new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null)
 				: new ProjectionEntry(ProjectionKind.Rename, resultField, metaName, null));
