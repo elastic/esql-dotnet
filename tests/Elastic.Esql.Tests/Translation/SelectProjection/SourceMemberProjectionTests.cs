@@ -145,4 +145,20 @@ public class SourceMemberProjectionTests : EsqlTestBase
 
 		_ = act.Should().Throw<NotSupportedException>().WithMessage("*no longer carry after KEEP*MetadataField.Source*");
 	}
+
+	[Test]
+	public void AsDocuments_WithOtherMetadataRequested_KeepsOnlyTheDocument()
+	{
+		// the document is the row: an _id beside it would be a member the target may not have
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Id)
+			.AsDocuments()
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _id, _source
+            | KEEP _source
+            """.NativeLineEndings());
+	}
 }
