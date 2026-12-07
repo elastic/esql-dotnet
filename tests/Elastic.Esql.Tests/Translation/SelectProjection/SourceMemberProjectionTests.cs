@@ -325,4 +325,44 @@ public class SourceMemberProjectionTests : EsqlTestBase
 
 		_ = act.Should().Throw<NotSupportedException>().WithMessage("*member of the lookup side*");
 	}
+
+	[Test]
+	public void AsDocuments_AfterAProjection_ThrowsNotSupported()
+	{
+		// merged, the second Select would drop the first: Total would come from the document, not from the projection
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrder { Reference = o.Reference, Total = o.Total * 0.8 })
+			.AsDocuments();
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*a projection before it has already replaced*");
+	}
+
+	[Test]
+	public void Select_AMemberFromTheDocumentAfterAProjection_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Lines = o.Lines })
+			.Select(d => new { d.Reference, Lines = EsqlMetadata.SourceAs(d.Lines) });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*a projection before it has already replaced*");
+	}
+
+	[Test]
+	public void Select_AMemberFromTheDocumentMergedIntoTheRow_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.Select(d => d.Lines);
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*has to be the value of one*");
+	}
 }

@@ -102,7 +102,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 			}
 			&& rowDecl == typeof(EsqlMetadata))
 		{
-			var sourceName = _context.RequestSourceOrThrow();
+			var sourceName = _context.RequestSourceOrThrow(bindsRowMembers: true);
 			_projections.Add(new ProjectionEntry(ProjectionKind.Keep, sourceName, sourceName, null));
 			_context.SourceMembers.Add(new SourceMember(string.Empty, []));
 			return;
@@ -388,7 +388,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 					+ $"{member} is a member of the lookup side.");
 			}
 
-			var metaName = _context.RequestSourceOrThrow();
+			var metaName = _context.RequestSourceOrThrow(bindsRowMembers: true);
 			if (!_projections.Exists(entry => entry.Kind == ProjectionKind.Keep && entry.ResultField == metaName))
 				_projections.Add(new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null));
 
@@ -406,7 +406,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 			}
 			&& sourceAsDecl == typeof(EsqlMetadata))
 		{
-			var metaName = _context.RequestSourceOrThrow();
+			var metaName = _context.RequestSourceOrThrow(bindsRowMembers: false);
 			_projections.Add(metaName == resultField
 				? new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null)
 				: new ProjectionEntry(ProjectionKind.Rename, resultField, metaName, null));

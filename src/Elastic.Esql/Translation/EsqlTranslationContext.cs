@@ -103,23 +103,33 @@ internal sealed class EsqlTranslationContext
 	}
 
 	/// <summary>
-	/// Requests <c>METADATA _source</c> for a projection that reads the document, with
-	/// <c>EsqlMetadata.SourceAs</c>, and returns its name. <c>_source</c> is added to the <c>FROM</c>
-	/// command when it was not requested there. Either way the document has to be in the rows still:
+	/// Requests <c>METADATA _source</c> for a projection that reads the document, and returns its name.
+	/// <c>_source</c> is added to the <c>FROM</c> command when it was not requested there. Either way the document has to be in the rows still:
 	/// a <c>KEEP</c> without it, a <c>DROP</c> or <c>RENAME</c> of it, a <c>STATS</c>, or a <c>FORK</c>
 	/// branch that does one of these, leaves the projection nothing to read, and is refused.
 	/// </summary>
-	public string RequestSourceOrThrow()
+	/// <param name="bindsRowMembers">
+	/// True for <c>EsqlMetadata.SourceAs</c> as the row or as the value of a member, which read the document into the row:
+	/// after a projection the row is no longer the document, so these are refused there.
+	/// </param>
+	public string RequestSourceOrThrow(bool bindsRowMembers)
 	{
 		const string sourceName = "_source";
 		const string sourceAs = $"{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.SourceAs)}";
 
-		if (InsideForkBranch)
+		if (InsideForkBranch && bindsRowMembers)
 		{
 			throw new NotSupportedException(
 				$"{sourceAs} cannot be used inside a FORK branch, whose rows the FORK hands on without the members "
 				+ $"it would read. Read the document after the FORK, as in .Fork(...).AsDocuments(), with "
 				+ $"{nameof(MetadataField)}.{nameof(MetadataField.Source)} requested on From.");
+		}
+
+		if (HasProjected && bindsRowMembers)
+		{
+			throw new NotSupportedException(
+				$"{sourceAs} reads the document into the row, which a projection before it has already replaced. "
+				+ "Read the document in the first projection, and filter or sort before it.");
 		}
 
 		var fromIndex = Commands.FindIndex(command => command is FromCommand);
