@@ -228,4 +228,16 @@ public class SourceMemberProjectionTests : EsqlTestBase
 
 		_ = act.Should().Throw<NotSupportedException>().WithMessage("*inside a FORK branch*AsDocuments()*");
 	}
+
+	[Test]
+	public void Select_AMemberFromTheDocumentIntoANestedObject_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Shipping = new SourcedShipping { Lines = EsqlMetadata.SourceAs(o.Lines) } });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*not of an object nested in it*");
+	}
 }

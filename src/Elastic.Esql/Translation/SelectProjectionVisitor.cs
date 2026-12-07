@@ -23,6 +23,9 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	private Dictionary<string, string> _activeRenames = [];
 
 	private ParameterExpression? _outerParameter;
+
+	// how deep the member being classified sits inside nested object initializers of the result
+	private int _nestedDepth;
 	private Dictionary<string, string>? _outerFieldRemappings;
 
 	private enum ProjectionKind { Keep, Rename, Eval }
@@ -347,6 +350,15 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 					$"{sourceAs} takes a member of the document, as in \"Lines = EsqlMetadata.SourceAs(o.Lines)\".");
 			}
 
+			// the leaf of _source fills members of the row itself: a member of a nested object in the result
+			// would be written under its dotted column name, which no member of the row reads
+			if (_nestedDepth > 0)
+			{
+				throw new NotSupportedException(
+					$"{sourceAs} fills a member of the result row itself, not of an object nested in it, as {targetName} is. "
+					+ "Read the parent object from _source instead, as in \"Shipping = EsqlMetadata.SourceAs(o.Shipping)\".");
+			}
+
 			var metaName = _context.RequestSourceOrThrow();
 			if (!_projections.Exists(entry => entry.Kind == ProjectionKind.Keep && entry.ResultField == metaName))
 				_projections.Add(new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null));
@@ -442,6 +454,22 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 
 
 	private bool TryClassifyNestedProjection(string resultField, Expression sourceExpression)
+	{
+		if (sourceExpression is not (NewExpression { Members: not null } or MemberInitExpression))
+			return false;
+
+		_nestedDepth++;
+		try
+		{
+			return TryClassifyNestedMembers(resultField, sourceExpression);
+		}
+		finally
+		{
+			_nestedDepth--;
+		}
+	}
+
+	private bool TryClassifyNestedMembers(string resultField, Expression sourceExpression)
 	{
 		if (sourceExpression is NewExpression { Members: not null } newExpression)
 		{
