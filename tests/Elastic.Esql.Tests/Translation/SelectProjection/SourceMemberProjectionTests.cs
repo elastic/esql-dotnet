@@ -252,4 +252,20 @@ public class SourceMemberProjectionTests : EsqlTestBase
 
 		_ = act.Should().Throw<NotSupportedException>().WithMessage("*has to be the value of one*");
 	}
+
+	[Test]
+	public void LookupJoin_AMemberOfTheLookupSideFromTheDocument_ThrowsNotSupported()
+	{
+		var query = CreateQuery<LogEntry>()
+			.From("employees")
+			.LookupJoin<LogEntry, LanguageLookup, int, object>(
+				"languages_lookup",
+				outer => outer.StatusCode,
+				inner => inner.LanguageCode,
+				(outer, inner) => new { outer.Message, Name = EsqlMetadata.SourceAs(inner!.LanguageName) });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*member of the lookup side*");
+	}
 }

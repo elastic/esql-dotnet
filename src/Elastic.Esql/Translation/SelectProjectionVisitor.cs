@@ -380,6 +380,14 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 					+ "Read the parent object from _source instead, as in \"Shipping = EsqlMetadata.SourceAs(o.Shipping)\".");
 			}
 
+			// _source is the document of the outer side of a join: the lookup side has none in the rows
+			if (_outerParameter is not null && !ExpressionTranslationHelpers.IsRootedInParameter(member, _outerParameter))
+			{
+				throw new NotSupportedException(
+					$"{sourceAs} reads the document of the outer side of a join, which is the one _source holds; "
+					+ $"{member} is a member of the lookup side.");
+			}
+
 			var metaName = _context.RequestSourceOrThrow();
 			if (!_projections.Exists(entry => entry.Kind == ProjectionKind.Keep && entry.ResultField == metaName))
 				_projections.Add(new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null));
