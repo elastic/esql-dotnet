@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 using Elastic.Esql.Core;
 using Elastic.Esql.Formatting;
@@ -234,8 +235,8 @@ internal sealed class EsqlTranslationContext
 		if (pattern.IndexOf('*') < 0)
 			return pattern == "_source";
 
-		var regex = "^" + string.Join(".*", pattern.Split('*').Select(System.Text.RegularExpressions.Regex.Escape)) + "$";
-		return System.Text.RegularExpressions.Regex.IsMatch("_source", regex);
+		var regex = "^" + string.Join(".*", pattern.Split('*').Select(Regex.Escape)) + "$";
+		return Regex.IsMatch("_source", regex);
 	}
 
 	private static string Unquote(string identifier) =>

@@ -22,6 +22,7 @@ internal sealed partial class EsqlResponseReader
 {
 	private readonly JsonMetadataManager _metadata;
 	private readonly ConcurrentDictionary<ColumnLayoutCacheKey, ColumnLayoutCacheEntry> _columnLayoutCache = [];
+	private readonly IReadOnlyList<SourceMember> _sourceMembers;
 
 	/// <summary>The <see cref="JsonSerializerOptions"/> used for deserialization.</summary>
 	public JsonSerializerOptions Options => _metadata.Options;
@@ -31,8 +32,6 @@ internal sealed partial class EsqlResponseReader
 		_metadata = metadata ?? throw new ArgumentNullException(nameof(metadata));
 		_sourceMembers = sourceMembers ?? [];
 	}
-
-	private readonly IReadOnlyList<SourceMember> _sourceMembers;
 
 	internal readonly record struct ColumnInfo(string Name, string Type);
 	private readonly record struct ColumnLayoutCacheKey(Type TargetType, int SchemaHash, int ColumnCount);

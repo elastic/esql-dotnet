@@ -2,6 +2,7 @@
 // Elasticsearch B.V licenses this file to you under the Apache 2.0 License.
 // See the LICENSE file in the project root for more information
 
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -29,6 +30,7 @@ public sealed class EsqlQueryProvider : IQueryProvider
 {
 	private readonly IEsqlQueryExecutor _executor;
 	private readonly EsqlResponseReader _reader;
+	private readonly ConcurrentDictionary<string, EsqlResponseReader> _sourceReaders = new(StringComparer.Ordinal);
 
 	/// <summary>Centralized STJ metadata manager with provider-scoped caching.</summary>
 	internal JsonMetadataManager Metadata { get; }
@@ -425,8 +427,6 @@ public sealed class EsqlQueryProvider : IQueryProvider
 			AsyncOptions = asyncOptions,
 			Format = format
 		};
-
-	private readonly System.Collections.Concurrent.ConcurrentDictionary<string, EsqlResponseReader> _sourceReaders = new(StringComparer.Ordinal);
 
 	/// <summary>
 	/// The reader for a query: the shared one, or, when the projection reads members from
