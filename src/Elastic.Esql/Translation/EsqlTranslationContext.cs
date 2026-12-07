@@ -190,8 +190,12 @@ internal sealed class EsqlTranslationContext
 					return "FORK";
 				case ForkCommand:
 					continue;
+				case StatsCommand:
+					return "STATS";
 				default:
-					return command.GetType().Name.Replace("Command", string.Empty).ToUpperInvariant();
+					// COMPLETION and FUSE keep the columns; a raw fragment is not read here, and Elasticsearch
+					// names a missing _source itself
+					continue;
 			}
 		}
 
@@ -210,14 +214,13 @@ internal sealed class EsqlTranslationContext
 
 			switch (name)
 			{
-				case "WHERE" or "SORT" or "LIMIT" or "EVAL":
-					continue;
-				case "KEEP" when rest.Split(',').Any(IsSourcePattern):
-					continue;
-				case "DROP" when !rest.Split(',').Any(IsSourcePattern):
-					continue;
-				default:
+				case "KEEP" when !rest.Split(',').Any(IsSourcePattern):
+				case "DROP" when rest.Split(',').Any(IsSourcePattern):
+				case "RENAME" when rest.Split(',').Any(rename => IsSourcePattern(rename.Split([" AS ", " as "], StringSplitOptions.None)[0])):
+				case "STATS":
 					return true;
+				default:
+					continue;
 			}
 		}
 

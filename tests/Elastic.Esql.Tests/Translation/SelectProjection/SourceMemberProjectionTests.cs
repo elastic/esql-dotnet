@@ -365,4 +365,17 @@ public class SourceMemberProjectionTests : EsqlTestBase
 
 		_ = act.Should().Throw<NotSupportedException>().WithMessage("*has to be the value of one*");
 	}
+
+	[Test]
+	public void AsDocuments_AfterACompletion_ReadsTheDocument()
+	{
+		// COMPLETION adds a column and keeps the others
+		var esql = CreateQuery<LogEntry>()
+			.From("logs")
+			.Completion("message", InferenceEndpoints.OpenAi.Gpt41)
+			.AsDocuments()
+			.ToString();
+
+		_ = esql.Should().StartWith("FROM logs METADATA _source").And.EndWith("| KEEP _source".NativeLineEndings());
+	}
 }
