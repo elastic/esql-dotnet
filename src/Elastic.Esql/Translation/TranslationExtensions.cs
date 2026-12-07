@@ -143,6 +143,28 @@ internal static class TranslationExtensions
 		};
 	}
 
+	/// <summary>
+	/// Resolves the JSON property names of a member path rooted in a parameter, one per level and unescaped,
+	/// as a document holds them: <c>o.Shipping.Lines</c> is <c>["shipping", "lines"]</c>, and a name with a dot
+	/// in it stays one name.
+	/// </summary>
+	public static IReadOnlyList<string> ResolveJsonPath(this MemberExpression member, JsonMetadataManager metadata)
+	{
+		var path = new List<string>();
+		Expression? current = member;
+		while (current is MemberExpression level)
+		{
+			path.Add(ResolveMemberSegmentName(level, metadata));
+			current = level.Expression?.UnwrapConvertExpressions();
+		}
+
+		if (current is not ParameterExpression)
+			throw new NotSupportedException($"Cannot extract field name from expression: {member}");
+
+		path.Reverse();
+		return path;
+	}
+
 	private static string ResolveMemberFieldPath(MemberExpression member, JsonMetadataManager metadata)
 	{
 		// Escape only the leaf segment; parent segments from recursion are already escaped to avoid double-quoting composed paths.

@@ -30,7 +30,7 @@ internal sealed class ColumnNode
 	/// On the <c>_source</c> leaf, the members declared as read from the document: the leaf then writes
 	/// each of them, not the document itself.
 	/// </summary>
-	public SourceBinding[]? SourceBindings { get; set; }
+	public SourceReadPlan? SourceRead { get; set; }
 
 	public int BranchIndex { get; set; } = -1;
 	public ColumnNode? Parent { get; set; }
@@ -137,7 +137,7 @@ internal sealed class ColumnLayout
 		}
 
 		if (sourceMembers is { Count: > 0 })
-			BindSourceMembers(root, columns, sourceMembers, typeInfo);
+			BindSourceMembers(root, columns, sourceMembers, typeInfo, options);
 
 		var maxDepth = ComputeMaxDepth(root);
 
@@ -203,14 +203,15 @@ internal sealed class ColumnLayout
 	}
 
 	/// <summary>
-	/// Hands the declared members to the <c>_source</c> leaf, each with the name the row gives it and
-	/// whether the target is a collection, so that a single object in the document still fills a list.
+	/// Hands the declared members to the <c>_source</c> leaf, each with the name the row gives it, the
+	/// path of its value inside the document and the contract of its type, which shapes the value.
 	/// </summary>
 	private static void BindSourceMembers(
 		ColumnNode root,
 		ReadOnlySpan<EsqlResponseReader.ColumnInfo> columns,
 		IReadOnlyList<SourceMember> sourceMembers,
-		JsonTypeInfo? typeInfo)
+		JsonTypeInfo? typeInfo,
+		JsonSerializerOptions options)
 	{
 		var sourceIndex = -1;
 		for (var i = 0; i < columns.Length; i++)
@@ -226,27 +227,45 @@ internal sealed class ColumnLayout
 		if (leaf is null)
 			return;
 
-		leaf.SourceBindings = [.. sourceMembers.Select(member => member.Path.Count == 0
-			? new SourceBinding([], [], IsCollection: false) { CollectionMembers = CollectionMembers(typeInfo) }
-			: new SourceBinding(
-				BuildPrefixBytes(member.Name),
-				[.. member.Path],
-				typeInfo is not null && IsCollectionMember(typeInfo, member.Name)))];
+		var wholeRow = sourceMembers.Any(member => member.Path.Count == 0);
+		var plan = new SourceReadPlan
+		{
+			IsWholeRow = wholeRow,
+			Row = wholeRow ? typeInfo : null,
+			IgnoreCase = options.PropertyNameCaseInsensitive
+		};
+
+		if (!wholeRow)
+		{
+			foreach (var member in sourceMembers)
+			{
+				var node = plan.Members;
+				foreach (var segment in member.Path)
+					node = node.Child(segment);
+
+				node.Bindings.Add(new SourceBinding(BuildPrefixBytes(member.Name), MemberContract(typeInfo, member.Name, options)));
+			}
+		}
+
+		leaf.SourceRead = plan;
 	}
 
-	private static HashSet<string> CollectionMembers(JsonTypeInfo? typeInfo) =>
-		typeInfo is null
-			? []
-			: [.. typeInfo.Properties.Where(prop => TypeHelper.IsEnumerableType(prop.PropertyType)).Select(prop => prop.Name)];
-
-	private static bool IsCollectionMember(JsonTypeInfo typeInfo, string jsonName)
+	/// <summary>
+	/// The contract of the row member with the JSON name <paramref name="jsonName"/>, or null when the value is to be copied
+	/// as the document holds it: the member is not on the contract, or a converter of its own reads it.
+	/// </summary>
+	private static JsonTypeInfo? MemberContract(JsonTypeInfo? typeInfo, string jsonName, JsonSerializerOptions options)
 	{
+		if (typeInfo is null)
+			return null;
+
 		foreach (var prop in typeInfo.Properties)
 		{
 			if (string.Equals(prop.Name, jsonName, StringComparison.Ordinal))
-				return TypeHelper.IsEnumerableType(prop.PropertyType);
+				return prop.CustomConverter is null ? options.GetTypeInfo(prop.PropertyType) : null;
 		}
-		return false;
+
+		return null;
 	}
 
 	private static bool HasPropertyWithJsonName(JsonTypeInfo typeInfo, string jsonName)

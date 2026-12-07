@@ -339,18 +339,22 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 			}
 			&& sourceMemberDecl == typeof(EsqlMetadata))
 		{
-			if (sourceMember is not MemberExpression member || !ExpressionTranslationHelpers.IsRootedInParameter(member))
+			const string sourceAs = $"{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.SourceAs)}";
+
+			if (sourceMember.UnwrapConvertExpressions() is not MemberExpression member || !ExpressionTranslationHelpers.IsRootedInParameter(member))
 			{
 				throw new NotSupportedException(
-					$"{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.SourceAs)} takes a member of the document, as in "
-					+ "\"Lines = EsqlMetadata.SourceAs(o.Lines)\".");
+					$"{sourceAs} takes a member of the document, as in \"Lines = EsqlMetadata.SourceAs(o.Lines)\".");
 			}
 
 			var metaName = _context.RequestSourceOrThrow();
 			if (!_projections.Exists(entry => entry.Kind == ProjectionKind.Keep && entry.ResultField == metaName))
 				_projections.Add(new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null));
 
-			_context.SourceMembers.Add(new SourceMember(resultField, member.ResolveFieldName(_context.Metadata).Split('.')));
+			_context.SourceMembers.Add(new SourceMember(JsonNameOf(target, targetName), member.ResolveJsonPath(_context.Metadata))
+			{
+				Column = resultField
+			});
 			return;
 		}
 
@@ -418,6 +422,24 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 		else
 			throw new NotSupportedException($"Expression type {sourceExpression.GetType().Name} ({sourceExpression.NodeType}) is not supported.");
 	}
+
+	/// <summary>
+	/// The JSON name of a member of the result row, unescaped, as the row the reader assembles names it:
+	/// the column name is ES|QL-escaped, and a member named like a keyword would not match it.
+	/// </summary>
+	private string JsonNameOf(ICustomAttributeProvider target, string? targetName) =>
+		target switch
+		{
+			MemberInfo { DeclaringType: { } declaringType } member =>
+				declaringType.IsDefined(typeof(CompilerGeneratedAttribute), false)
+					? _context.SerializerOptions.PropertyNamingPolicy?.ConvertName(member.Name) ?? member.Name
+					: _context.Metadata.ResolvePropertyName(declaringType, member),
+			ParameterInfo { Member.DeclaringType: { } constructed, Name: { } parameterName }
+				when _context.Metadata.GetConstructorPropertyMap(constructed).TryGetValue(parameterName, out var property) =>
+				property.Name,
+			_ => throw new NotSupportedException($"The member {targetName} of the result row has no JSON name to read it from _source under.")
+		};
+
 
 	private bool TryClassifyNestedProjection(string resultField, Expression sourceExpression)
 	{

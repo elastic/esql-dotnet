@@ -271,4 +271,111 @@ public class SourceMemberMaterializationTests
 		_ = Skus(members.First().Lines).Should().Be("ax1");
 		_ = Skus((await members.AsEsqlQueryable().FirstAsync()).Lines).Should().Be("ax1");
 	}
+
+	[Test]
+	public void Query_ABinaryMember_IsReadAsTheSerializerReadsIt()
+	{
+		// a byte array is a base64 string to the serializer, not a list to wrap a single value into
+		var document = Orders(Document("""{"reference":"A1","scan":"aGk="}""")).From("orders", MetadataField.Source).AsDocuments().ToList()[0];
+		var member = Orders(Response("""{"scan":"aGk="}""")).From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Scan = EsqlMetadata.SourceAs(o.Scan) })
+			.ToList()[0];
+
+		_ = document.Scan.Should().Equal("hi"u8.ToArray());
+		_ = member.Scan.Should().Equal("hi"u8.ToArray());
+	}
+
+	[Test]
+	public void Query_TheDocumentAsTheRow_ShapesNestedMembersAsTheTopLevelOnes()
+	{
+		var rows = Orders(
+				"""{"columns":[{"name":"_source","type":"_source"}],"values":[[{"reference":"A1","shipping":{"lines":{"sku":"s","qty":1}}}],[{"reference":"A2","shipping":{"lines":null}}]]}""")
+			.From("orders", MetadataField.Source)
+			.AsDocuments()
+			.ToList();
+
+		_ = Skus(rows[0].Shipping!.Lines).Should().Be("sx1");
+		_ = rows[1].Shipping!.Lines.Should().NotBeNull().And.BeEmpty();
+	}
+
+	[Test]
+	public void Query_ANameInAnotherCase_IsMatchedWhenTheOptionsIgnoreCase()
+	{
+		var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { TypeInfoResolver = EsqlTestMappingContext.Default };
+
+		var member = Orders(Response("""{"Lines":[{"sku":"a","qty":1}]}"""), options).From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.ToList()[0];
+		var document = Orders(Document("""{"reference":"A1","Lines":{"sku":"s","qty":1}}"""), options)
+			.From("orders", MetadataField.Source)
+			.AsDocuments()
+			.ToList()[0];
+
+		_ = Skus(member.Lines).Should().Be("ax1");
+		_ = Skus(document.Lines).Should().Be("sx1");
+	}
+
+	[Test]
+	public void Query_TheSameNameUnderTwoParents_FillsEachMemberFromItsOwn()
+	{
+		var row = Orders(Response("""{"shipping":{"lines":[{"sku":"s","qty":1}]},"billing":{"lines":[{"sku":"b","qty":2}]}}"""))
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto
+			{
+				Reference = o.Reference,
+				Lines = EsqlMetadata.SourceAs(o.Shipping!.Lines),
+				BillingLines = EsqlMetadata.SourceAs(o.Billing!.Lines)
+			})
+			.ToList()[0];
+
+		_ = Skus(row.Lines).Should().Be("sx1");
+		_ = Skus(row.BillingLines).Should().Be("bx2");
+	}
+
+	[Test]
+	public void Query_AnObjectAndAMemberBelowIt_AreBothFilled()
+	{
+		var row = Orders(Response("""{"shipping":{"lines":[{"sku":"s","qty":1}]}}"""))
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto
+			{
+				Reference = o.Reference,
+				Shipping = EsqlMetadata.SourceAs(o.Shipping),
+				Lines = EsqlMetadata.SourceAs(o.Shipping!.Lines)
+			})
+			.ToList()[0];
+
+		_ = Skus(row.Shipping!.Lines).Should().Be("sx1");
+		_ = Skus(row.Lines).Should().Be("sx1");
+	}
+
+	[Test]
+	public void Query_OneValueIntoTwoMembers_FillsBoth()
+	{
+		var row = Orders(Response("""{"lines":[{"sku":"a","qty":1}]}"""))
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Lines = EsqlMetadata.SourceAs(o.Lines), Returns = EsqlMetadata.SourceAs(o.Lines) })
+			.ToList()[0];
+
+		_ = Skus(row.Lines).Should().Be("ax1");
+		_ = Skus(row.Returns).Should().Be("ax1");
+	}
+
+	[Test]
+	public void Query_MembersNamedLikeAKeywordOrWithADot_AreReadUnderTheirJsonNames()
+	{
+		// "first" is quoted in ES|QL, and "note.text" is one name in the document, not a path
+		var row = Orders(Response("""{"first":{"sku":"f","qty":1},"note":{"text":"nested"},"note.text":"dotted"}"""))
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto
+			{
+				Reference = o.Reference,
+				First = EsqlMetadata.SourceAs(o.First),
+				NoteText = EsqlMetadata.SourceAs(o.NoteText)
+			})
+			.ToList()[0];
+
+		_ = row.First!.Sku.Should().Be("f");
+		_ = row.NoteText.Should().Be("dotted");
+	}
 }

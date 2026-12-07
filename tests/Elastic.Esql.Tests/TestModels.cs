@@ -1173,6 +1173,13 @@ public class SourcedOrder
 	public SourcedLine? First { get; set; }
 
 	public SourcedShipping? Shipping { get; set; }
+
+	public SourcedShipping? Billing { get; set; }
+
+	public byte[]? Scan { get; set; }
+
+	[JsonPropertyName("note.text")]
+	public string? NoteText { get; set; }
 }
 
 /// <summary>The projection of an order, with members read from the columns or from <c>_source</c>.</summary>
@@ -1186,5 +1193,13 @@ public class SourcedOrderDto
 
 	public List<SourcedLine> Returns { get; set; } = [];
 
+	public List<SourcedLine> BillingLines { get; set; } = [];
+
 	public SourcedLine? First { get; set; }
+
+	public SourcedShipping? Shipping { get; set; }
+
+	public byte[]? Scan { get; set; }
+
+	public string? NoteText { get; set; }
 }
