@@ -454,9 +454,24 @@ orders.AsDocuments()
 // FROM orders METADATA _source | KEEP _source
 ```
 
-`METADATA _source` is requested when the projection reads the document. It is refused once a `KEEP`, `STATS` or `FORK` has shaped the rows without it: request `MetadataField.Source` on `From`, or read the document before them. A member is read at its path in the document, so a nested member such as `o.Shipping.Lines` works too. A single object the document holds where the member is a list is read as a list of one, and a member the document does not hold, or holds as null, keeps the value its type initializes it with.
+`METADATA _source` is requested when the projection reads the document. The document has to be in the rows still. A `KEEP` without `_source`, a `DROP` or `RENAME` of it, a `STATS`, or a `FORK` branch that does one of these, leaves nothing to read and is refused. Request `MetadataField.Source` on `From` and keep it, or read the document before them.
 
-`AsDocuments()` is the same as the `Select` above, so it ends the columns: filter and sort before it.
+A member is read at its path in the document, so a nested member such as `o.Shipping.Lines` works too. Each value is shaped by the member's type, at every depth:
+
+- a single value where the type has a list is read as a list of one;
+- a null, or a property the document does not hold, keeps the value the type initializes it with;
+- property names match as the serializer options say, with or without regard to case.
+
+`SourceAs` fills a member of the result row itself. It is refused:
+
+- inside an object nested in the result: read the parent object instead, as in `Shipping = EsqlMetadata.SourceAs(o.Shipping)`;
+- as the row itself, as in `Select(o => EsqlMetadata.SourceAs(o.Lines))`;
+- inside a `FORK` branch: read the document after the `FORK`, as in `.Fork(...).AsDocuments()`;
+- on the lookup side of a join, because `_source` is the document of the outer side.
+
+`AsDocuments()` is the same as the `Select` above, so it ends the columns. When the document is the row, only `_source` is kept, even with other metadata requested on `From`.
+
+After a projection that reads the document, the members it reads have no column, and after the whole row only `_source` is left. A `Where`, an `OrderBy` or any other operator that uses those members is refused, and so is a later `Select`: filter and sort before the projection. `Take`, `First` and `Count` work as before.
 
 `EsqlMetadata.Source` itself is a property and stays the whole document as a `JsonObject`; the member form is an overload of `SourceAs`.
 
