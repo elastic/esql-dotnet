@@ -273,6 +273,19 @@ public class SourceMemberMaterializationTests
 	}
 
 	[Test]
+	public void Query_TheDocumentsHandedBackByAnIdentitySelect_AreStillReadFromTheDocument()
+	{
+		var rows = Orders(Document("""{"reference":"A1","lines":[{"sku":"a","qty":1}]}"""))
+			.From("orders", MetadataField.Source)
+			.AsDocuments()
+			.Select(o => o)
+			.ToList();
+
+		_ = rows[0].Reference.Should().Be("A1");
+		_ = Skus(rows[0].Lines).Should().Be("ax1");
+	}
+
+	[Test]
 	public void Query_ABinaryMember_IsReadAsTheSerializerReadsIt()
 	{
 		// a byte array is a base64 string to the serializer, not a list to wrap a single value into

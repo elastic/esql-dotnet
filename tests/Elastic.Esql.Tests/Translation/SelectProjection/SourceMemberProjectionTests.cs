@@ -254,6 +254,63 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_AfterAProjectionFromTheDocument_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.Take(5)
+			.Select(d => new { d.Reference, d.Lines });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*A Select after a projection that reads members*");
+	}
+
+	[Test]
+	public void Where_OnAMemberReadFromTheDocument_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = EsqlMetadata.SourceAs(o.Reference) })
+			.Where(d => d.Reference == "A");
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*'Where' cannot use d.Reference*");
+	}
+
+	[Test]
+	public void Where_OnAColumnAfterAProjectionFromTheDocument_StaysOnTheColumn()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.Where(d => d.Reference == "A")
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | KEEP reference, _source
+            | WHERE reference == "A"
+            """.NativeLineEndings());
+	}
+
+	[Test]
+	public void OrderBy_AfterTheDocumentAsTheRow_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.AsDocuments()
+			.OrderBy(o => o.Total);
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*hold only _source*");
+	}
+
+	[Test]
 	public void LookupJoin_AMemberOfTheLookupSideFromTheDocument_ThrowsNotSupported()
 	{
 		var query = CreateQuery<LogEntry>()
