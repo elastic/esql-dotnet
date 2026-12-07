@@ -32,6 +32,6 @@
     <PackageVersion Include="Proc" Version="0.13.0" />
     <PackageVersion Include="Fake.Tools.Git" Version="6.0.0" />
     <!-- Elasticsearch client for integration tests -->
-    <PackageVersion Include="Elastic.Clients.Elasticsearch" Version="8.19.15" />
+    <PackageVersion Include="Elastic.Clients.Elasticsearch" Version="8.19.28" />
   </ItemGroup>
 </Project>
