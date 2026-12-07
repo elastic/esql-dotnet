@@ -216,4 +216,16 @@ public class SourceMemberProjectionTests : EsqlTestBase
 
 		_ = esql.Should().EndWith("| KEEP _source".NativeLineEndings());
 	}
+
+	[Test]
+	public void Fork_ABranchReadingTheDocument_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Fork(b => b.Where(o => o.Total > 1).Select(o => EsqlMetadata.SourceAs<SourcedOrder>()), b => b.Where(o => o.Total < 1));
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*inside a FORK branch*AsDocuments()*");
+	}
 }

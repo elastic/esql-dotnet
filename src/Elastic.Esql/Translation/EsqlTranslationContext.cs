@@ -114,6 +114,14 @@ internal sealed class EsqlTranslationContext
 		const string sourceName = "_source";
 		const string sourceAs = $"{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.SourceAs)}";
 
+		if (InsideForkBranch)
+		{
+			throw new NotSupportedException(
+				$"{sourceAs} cannot be used inside a FORK branch, whose rows the FORK hands on without the members "
+				+ $"it would read. Read the document after the FORK, as in .Fork(...).AsDocuments(), with "
+				+ $"{nameof(MetadataField)}.{nameof(MetadataField.Source)} requested on From.");
+		}
+
 		var fromIndex = Commands.FindIndex(command => command is FromCommand);
 		if (fromIndex < 0)
 			throw new NotSupportedException($"{sourceAs} reads the document's _source, which only a FROM command provides.");
