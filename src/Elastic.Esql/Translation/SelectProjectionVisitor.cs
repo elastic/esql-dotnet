@@ -56,6 +56,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	{
 		var declaringType = member.DeclaringType
 			?? throw new ArgumentException("The member has no declaring type.", nameof(member));
+		ThrowIfReadsAMemberAsTheRow(value);
 		return TranslateCore(() => ClassifyProjectionMember(
 			_context.ResolveFieldName(declaringType, member),
 			value,
@@ -107,7 +108,27 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 			return;
 		}
 
+		ThrowIfReadsAMemberAsTheRow(lambda.Body);
 		_ = Visit(lambda.Body);
+	}
+
+	/// <summary>
+	/// <c>EsqlMetadata.SourceAs(o.Member)</c> fills a member of the row; as the row itself, in
+	/// <c>Select(o => EsqlMetadata.SourceAs(o.Lines))</c>, it has no member to fill, and is refused.
+	/// </summary>
+	private static void ThrowIfReadsAMemberAsTheRow(Expression body)
+	{
+		if (body.UnwrapConvertExpressions() is MethodCallExpression
+			{
+				Method: { Name: nameof(EsqlMetadata.SourceAs), DeclaringType: var declaringType },
+				Arguments.Count: 1
+			}
+			&& declaringType == typeof(EsqlMetadata))
+		{
+			throw new NotSupportedException(
+				$"{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.SourceAs)}(o.Member) reads a member of the result row from _source, "
+				+ "so it has to be the value of one, as in \"Select(o => new { Lines = EsqlMetadata.SourceAs(o.Lines) })\".");
+		}
 	}
 
 	private ProjectionResult TranslateCore(Action classifyMembers)

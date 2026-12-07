@@ -240,4 +240,16 @@ public class SourceMemberProjectionTests : EsqlTestBase
 
 		_ = act.Should().Throw<NotSupportedException>().WithMessage("*not of an object nested in it*");
 	}
+
+	[Test]
+	public void Select_AMemberFromTheDocumentAsTheRow_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => EsqlMetadata.SourceAs(o.Lines));
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*has to be the value of one*");
+	}
 }
