@@ -147,6 +147,49 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void AsDocuments_AfterAKeepWithoutTheDocument_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Keep("reference")
+			.AsDocuments();
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*which KEEP has removed from the rows*");
+	}
+
+	[Test]
+	public void AsDocuments_AfterADropMatchingTheDocument_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Drop("_*")
+			.AsDocuments();
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*which DROP has removed from the rows*");
+	}
+
+	[Test]
+	public void AsDocuments_AfterAKeepOfTheDocument_ReadsIt()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Keep("reference", "_source")
+			.AsDocuments()
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | KEEP reference, _source
+            | KEEP _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
 	public void AsDocuments_WithOtherMetadataRequested_KeepsOnlyTheDocument()
 	{
 		// the document is the row: an _id beside it would be a member the target may not have
@@ -160,5 +203,17 @@ public class SourceMemberProjectionTests : EsqlTestBase
             FROM orders METADATA _id, _source
             | KEEP _source
             """.NativeLineEndings());
+	}
+
+	[Test]
+	public void AsDocuments_AfterAFork_ReadsTheDocumentEveryBranchKept()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Fork(b => b.Where(o => o.Total > 1).Take(10), b => b.Where(o => o.Total < 1).Take(10))
+			.AsDocuments()
+			.ToString();
+
+		_ = esql.Should().EndWith("| KEEP _source".NativeLineEndings());
 	}
 }

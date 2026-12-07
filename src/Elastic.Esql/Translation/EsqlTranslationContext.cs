@@ -105,38 +105,113 @@ internal sealed class EsqlTranslationContext
 	/// <summary>
 	/// Requests <c>METADATA _source</c> for a projection that reads the document, with
 	/// <c>EsqlMetadata.SourceAs</c>, and returns its name. <c>_source</c> is added to the <c>FROM</c>
-	/// command when it was not requested there, as long as nothing since has shaped the columns:
-	/// after a <c>KEEP</c>, a <c>STATS</c> or a <c>FORK</c> the document is no longer in the rows.
+	/// command when it was not requested there. Either way the document has to be in the rows still:
+	/// a <c>KEEP</c> without it, a <c>DROP</c> or <c>RENAME</c> of it, a <c>STATS</c>, or a <c>FORK</c>
+	/// branch that does one of these, leaves the projection nothing to read, and is refused.
 	/// </summary>
 	public string RequestSourceOrThrow()
 	{
 		const string sourceName = "_source";
-
-		if ((ActiveMetadata & MetadataField.Source) != 0)
-			return sourceName;
+		const string sourceAs = $"{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.SourceAs)}";
 
 		var fromIndex = Commands.FindIndex(command => command is FromCommand);
 		if (fromIndex < 0)
-		{
-			throw new NotSupportedException(
-				$"{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.SourceAs)} reads the document's _source, which only a FROM command provides.");
-		}
-
-		var shaped = Commands.Skip(fromIndex + 1).FirstOrDefault(command =>
-			command is not (WhereCommand or SortCommand or LimitCommand or EvalCommand or RenameCommand or DropCommand or LookupJoinCommand));
-		if (shaped is not null)
-		{
-			throw new NotSupportedException(
-				$"{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.SourceAs)} reads the document's _source, which the rows no longer "
-				+ $"carry after {shaped.GetType().Name.Replace("Command", string.Empty).ToUpperInvariant()}. "
-				+ $"Request {nameof(MetadataField)}.{nameof(MetadataField.Source)} on From, or read the document before it.");
-		}
+			throw new NotSupportedException($"{sourceAs} reads the document's _source, which only a FROM command provides.");
 
 		var from = (FromCommand)Commands[fromIndex];
-		Commands[fromIndex] = new FromCommand(from.IndexPattern, from.Metadata | MetadataField.Source);
+		var requested = (from.Metadata & MetadataField.Source) != 0;
+
+		var removedBy = FindCommandRemovingSource(Commands.Skip(fromIndex + 1));
+		if (removedBy is not null)
+		{
+			throw new NotSupportedException(requested
+				? $"{sourceAs} reads the document's _source, which {removedBy} has removed from the rows. "
+					+ "Keep _source there, or read the document before it."
+				: $"{sourceAs} reads the document's _source, which the rows no longer carry after {removedBy}. "
+					+ $"Request {nameof(MetadataField)}.{nameof(MetadataField.Source)} on From and keep it, or read the document before it.");
+		}
+
+		if (!requested)
+			Commands[fromIndex] = new FromCommand(from.IndexPattern, from.Metadata | MetadataField.Source);
+
 		ActiveMetadata |= MetadataField.Source;
 		return sourceName;
 	}
+
+	/// <summary>The first command after which the rows no longer hold <c>_source</c>, by its ES|QL name; null when they still do.</summary>
+	private static string? FindCommandRemovingSource(IEnumerable<QueryCommand> commands)
+	{
+		foreach (var command in commands)
+		{
+			switch (command)
+			{
+				case WhereCommand or SortCommand or LimitCommand or EvalCommand or LookupJoinCommand:
+					continue;
+				case KeepCommand keep when keep.Fields.Any(IsSourcePattern):
+					continue;
+				case KeepCommand:
+					return "KEEP";
+				case DropCommand drop when drop.Fields.Any(IsSourcePattern):
+					return "DROP";
+				case DropCommand:
+					continue;
+				case RenameCommand rename when rename.Fields.Any(field => Unquote(field.OldName.Trim()) == "_source"):
+					return "RENAME";
+				case RenameCommand:
+					continue;
+				case ForkCommand fork when fork.Branches.Any(BranchRemovesSource):
+					return "FORK";
+				case ForkCommand:
+					continue;
+				default:
+					return command.GetType().Name.Replace("Command", string.Empty).ToUpperInvariant();
+			}
+		}
+
+		return null;
+	}
+
+	/// <summary>Whether a <c>FORK</c> branch, as its ES|QL fragments write it, removes <c>_source</c> from its rows.</summary>
+	private static bool BranchRemovesSource(ForkBranch branch)
+	{
+		foreach (var fragment in branch.Fragments)
+		{
+			var text = fragment.Trim();
+			var space = text.IndexOf(' ');
+			var name = (space < 0 ? text : text[..space]).ToUpperInvariant();
+			var rest = space < 0 ? string.Empty : text[(space + 1)..];
+
+			switch (name)
+			{
+				case "WHERE" or "SORT" or "LIMIT" or "EVAL":
+					continue;
+				case "KEEP" when rest.Split(',').Any(IsSourcePattern):
+					continue;
+				case "DROP" when !rest.Split(',').Any(IsSourcePattern):
+					continue;
+				default:
+					return true;
+			}
+		}
+
+		return false;
+	}
+
+	/// <summary>Whether a <c>KEEP</c> or <c>DROP</c> field, possibly a wildcard pattern, names <c>_source</c>.</summary>
+	private static bool IsSourcePattern(string field)
+	{
+		var pattern = Unquote(field.Trim());
+		if (pattern.IndexOf('*') < 0)
+			return pattern == "_source";
+
+		var regex = "^" + string.Join(".*", pattern.Split('*').Select(System.Text.RegularExpressions.Regex.Escape)) + "$";
+		return System.Text.RegularExpressions.Regex.IsMatch("_source", regex);
+	}
+
+	private static string Unquote(string identifier) =>
+		identifier.Length >= 2 && identifier[0] == '`' && identifier[^1] == '`'
+			? identifier[1..^1].Replace("``", "`")
+			: identifier;
 
 	private Dictionary<Type, HashSet<string>>? _anonymousTypeFields;
 
