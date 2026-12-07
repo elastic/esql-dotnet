@@ -138,7 +138,7 @@ public sealed class EsqlQueryProvider : IQueryProvider
 			.ConfigureAwait(false);
 		await using var responseDisposal = response.ConfigureAwait(false);
 
-		var result = await _reader.ReadScalarAsync<TResult>(response.Body, cancellationToken)
+		var result = await ReaderFor(query).ReadScalarAsync<TResult>(response.Body, cancellationToken)
 			.ConfigureAwait(false);
 
 		ValidateScalarCardinality(expression, result.RowCount);
@@ -313,7 +313,7 @@ public sealed class EsqlQueryProvider : IQueryProvider
 	{
 		EnsureTypedMaterializationFormat(query);
 		using var response = _executor.ExecuteQuery(BuildRequest(esql, query, query.Format));
-		var result = _reader.ReadScalar<TResult>(response.Body);
+		var result = ReaderFor(query).ReadScalar<TResult>(response.Body);
 
 		ValidateScalarCardinality(expression, result.RowCount);
 		return result.Value!;

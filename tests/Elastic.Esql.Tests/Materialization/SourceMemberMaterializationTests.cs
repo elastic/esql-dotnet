@@ -246,4 +246,29 @@ public class SourceMemberMaterializationTests
 
 		_ = Skus(rows[0].Lines).Should().Be("nx9");
 	}
+
+	private static EsqlQueryable<SourcedOrder> Orders(string responseJson, JsonSerializerOptions? options = null) =>
+		new(new EsqlQueryProvider(
+			options ?? new JsonSerializerOptions { TypeInfoResolver = EsqlTestMappingContext.Default, PropertyNamingPolicy = JsonNamingPolicy.CamelCase },
+			new CapturingQueryExecutor { ResponseJson = responseJson }));
+
+	private static string Document(string source) =>
+		"{\"columns\":[{\"name\":\"_source\",\"type\":\"_source\"}],\"values\":[[" + source + "]]}";
+
+	[Test]
+	public async Task Query_TheFirstRow_IsReadFromTheDocumentSyncAndAsync()
+	{
+		var documents = Orders(Document("""{"reference":"A1","lines":[{"sku":"a","qty":1}]}""")).From("orders", MetadataField.Source).AsDocuments();
+		var members = Orders(Response("""{"lines":[{"sku":"a","qty":1}]}""")).From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Lines = EsqlMetadata.SourceAs(o.Lines) });
+
+		var first = documents.First();
+		var firstAsync = await documents.FirstAsync();
+
+		_ = first.Reference.Should().Be("A1");
+		_ = Skus(first.Lines).Should().Be("ax1");
+		_ = Skus(firstAsync.Lines).Should().Be("ax1");
+		_ = Skus(members.First().Lines).Should().Be("ax1");
+		_ = Skus((await members.AsEsqlQueryable().FirstAsync()).Lines).Should().Be("ax1");
+	}
 }
