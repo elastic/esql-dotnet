@@ -328,6 +328,51 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_AfterAWhereOnAColumnOfAProjectionFromTheDocument_ThrowsNotSupported()
+	{
+		// the Where keeps the two Selects apart; the second would keep a column that lines never had
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Total = o.Total, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.Where(d => d.Total > 10)
+			.Select(d => new { d.Reference, d.Lines });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("*A Select after a projection that reads members*Project what is needed in that projection.");
+	}
+
+	[Test]
+	public void Keep_AfterAProjectionFromTheDocument_ThrowsNotSupported()
+	{
+		// a KEEP reshapes the columns the members are read with, even when it names none of them
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.Keep("reference");
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("'Keep' after a projection that reads members with EsqlMetadata.SourceAs is not supported. Apply it before the projection.");
+	}
+
+	[Test]
+	public void Completion_AfterAProjectionFromTheDocument_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.Completion("reference", InferenceEndpoints.OpenAi.Gpt41);
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("'Completion' after a projection that reads members with EsqlMetadata.SourceAs is not supported. Apply it before the projection.");
+	}
+
+	[Test]
 	public void LookupJoin_AMemberOfTheLookupSideFromTheDocument_ThrowsNotSupported()
 	{
 		var query = CreateQuery<LogEntry>()

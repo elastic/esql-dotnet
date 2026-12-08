@@ -473,7 +473,7 @@ A member is read at its path in the document, so a nested member such as `o.Ship
 
 A projection that reads the document into the row has to be the first one: after another projection the row is no longer the document, so `SourceAs` there is refused.
 
-After a projection that reads the document, the members it reads have no column, and after the whole row only `_source` is left. A `Where`, an `OrderBy` or any other operator that uses those members is refused, and so is a later `Select`: filter and sort before the projection. `Take`, `First` and `Count` work as before.
+After a projection that reads the document, the members it reads have no column, and after the whole row only `_source` is left. A `Where`, an `OrderBy` or any other operator that uses those members is refused, and so is a later `Select`: filter and sort before the projection, and project what is needed in it. `Keep`, `Drop`, `Fork`, `Fuse`, `LookupJoin`, `LeftJoin`, `Completion`, `RawEsql`, `Join`, `GroupJoin` and `SelectMany` change the columns, so they are refused after it even when they use none of those members: apply them before the projection. `Take`, `First` and `Count` work as before.
 
 Two limits come from `_source` itself:
 
