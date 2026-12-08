@@ -489,16 +489,12 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	private string JsonNameOf(ICustomAttributeProvider target, string? targetName) =>
 		target switch
 		{
-			MemberInfo { DeclaringType: { } declaringType } member =>
-				declaringType.IsDefined(typeof(CompilerGeneratedAttribute), false)
-					? _context.SerializerOptions.PropertyNamingPolicy?.ConvertName(member.Name) ?? member.Name
-					: _context.Metadata.ResolvePropertyName(declaringType, member),
+			MemberInfo { DeclaringType: { } declaringType } member => _context.ResolveJsonName(declaringType, member),
 			ParameterInfo { Member.DeclaringType: { } constructed, Name: { } parameterName }
 				when _context.Metadata.GetConstructorPropertyMap(constructed).TryGetValue(parameterName, out var property) =>
 				property.Name,
 			_ => throw new NotSupportedException($"The member {targetName} of the result row has no JSON name to read it from _source under.")
 		};
-
 
 	private bool TryClassifyNestedProjection(string resultField, Expression sourceExpression)
 	{

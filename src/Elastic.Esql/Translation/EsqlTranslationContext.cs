@@ -262,17 +262,20 @@ internal sealed class EsqlTranslationContext
 	private Dictionary<Type, HashSet<string>>? _anonymousTypeFields;
 
 	/// <summary>
-	/// Resolves a field name from a declaring type and member, handling anonymous types
-	/// by applying <see cref="JsonSerializerOptions.PropertyNamingPolicy"/> instead of
-	/// looking up registered type metadata. The returned name is ES|QL-escaped via
-	/// <see cref="EsqlIdentifier.EscapeColumnName"/>.
+	/// Resolves a field name from a declaring type and member, as <see cref="ResolveJsonName"/> does. The returned
+	/// name is ES|QL-escaped via <see cref="EsqlIdentifier.EscapeColumnName"/>.
 	/// </summary>
 	public string ResolveFieldName(Type declaringType, MemberInfo member) =>
-		EsqlIdentifier.EscapeColumnName(
-			declaringType.IsDefined(typeof(CompilerGeneratedAttribute), false)
-				? SerializerOptions.PropertyNamingPolicy?.ConvertName(member.Name) ?? member.Name
-				: Metadata.ResolvePropertyName(declaringType, member)
-		);
+		EsqlIdentifier.EscapeColumnName(ResolveJsonName(declaringType, member));
+
+	/// <summary>
+	/// Resolves the JSON name of a member, unescaped, handling anonymous types by applying
+	/// <see cref="JsonSerializerOptions.PropertyNamingPolicy"/> instead of looking up registered type metadata.
+	/// </summary>
+	public string ResolveJsonName(Type declaringType, MemberInfo member) =>
+		declaringType.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false)
+			? SerializerOptions.PropertyNamingPolicy?.ConvertName(member.Name) ?? member.Name
+			: Metadata.ResolvePropertyName(declaringType, member);
 
 	/// <summary>
 	/// Registers the resolved field names for an anonymous type, extracted from a <see cref="NewExpression"/>.
