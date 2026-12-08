@@ -381,11 +381,13 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 			if (read is null)
 				continue;
 
-			throw new NotSupportedException(wholeRow
-				? $"'{methodName}' cannot use {read}: after a projection that reads the whole row with {sourceAs}, the rows "
-					+ $"hold only _source. Apply '{methodName}' before that projection."
-				: $"'{methodName}' cannot use {read}, which the projection before it reads with {sourceAs} and which "
-					+ $"therefore has no column. Apply '{methodName}' before that projection.");
+			throw new NotSupportedException(
+				wholeRow
+					? $"'{methodName}' cannot use {read}: after a projection that reads the whole row with {sourceAs}, the rows "
+						+ $"hold only _source. Apply '{methodName}' before that projection."
+					: $"'{methodName}' cannot use {read}, which the projection before it reads with {sourceAs} and which "
+						+ $"therefore has no column. Apply '{methodName}' before that projection."
+			);
 		}
 	}
 

@@ -406,7 +406,8 @@ public class SourceMemberProjectionTests : EsqlTestBase
 				"languages_lookup",
 				outer => outer.StatusCode,
 				inner => inner.LanguageCode,
-				(outer, inner) => new { outer.Message, Name = EsqlMetadata.SourceAs(inner!.LanguageName) });
+				(outer, inner) => new { outer.Message, Name = EsqlMetadata.SourceAs(inner!.LanguageName) }
+			);
 
 		var act = () => query.ToString();
 

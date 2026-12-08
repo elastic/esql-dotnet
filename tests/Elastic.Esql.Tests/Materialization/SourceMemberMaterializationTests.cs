@@ -49,7 +49,8 @@ public class SourceMemberMaterializationTests
 		var rows = ReadRows<SourcedOrderDto>(
 			Response("""{"lines":[{"sku":"a","qty":1}],"returns":[{"sku":"r","qty":1}]}"""),
 			Lines,
-			new SourceMember("returns", ["returns"]));
+			new SourceMember("returns", ["returns"])
+		);
 
 		_ = Skus(rows[0].Lines).Should().Be("ax1");
 		_ = Skus(rows[0].Returns).Should().Be("rx1");
@@ -86,7 +87,8 @@ public class SourceMemberMaterializationTests
 		// the top-level lines are a different member, and must not be taken
 		var rows = ReadRows<SourcedOrderDto>(
 			Response("""{"shipping":{"lines":[{"sku":"n","qty":9}]},"lines":[{"sku":"top","qty":0}]}"""),
-			new SourceMember("lines", ["shipping", "lines"]));
+			new SourceMember("lines", ["shipping", "lines"])
+		);
 
 		_ = Skus(rows[0].Lines).Should().Be("nx9");
 	}
@@ -128,7 +130,8 @@ public class SourceMemberMaterializationTests
 		};
 		var provider = new EsqlQueryProvider(
 			new JsonSerializerOptions { TypeInfoResolver = EsqlTestMappingContext.Default, PropertyNamingPolicy = JsonNamingPolicy.CamelCase },
-			executor);
+			executor
+		);
 
 		var query = new EsqlQueryable<SourcedOrder>(provider)
 			.From("orders", MetadataField.Source)
@@ -147,7 +150,8 @@ public class SourceMemberMaterializationTests
 			[{"reference":"A1","total":9.5,"lines":[{"sku":"a","qty":1}],"shipping":{"lines":[{"sku":"s","qty":2}]}}]
 			]}
 			""",
-			WholeRow);
+			WholeRow
+		);
 
 		_ = rows[0].Reference.Should().Be("A1");
 		_ = rows[0].Total.Should().Be(9.5);
@@ -160,7 +164,8 @@ public class SourceMemberMaterializationTests
 	{
 		var rows = ReadRows<SourcedOrder>(
 			"""{"columns":[{"name":"_source","type":"_source"}],"values":[[{"reference":"A1","lines":{"sku":"solo","qty":3},"returns":null}]]}""",
-			WholeRow);
+			WholeRow
+		);
 
 		_ = Skus(rows[0].Lines).Should().Be("solox3");
 		_ = rows[0].Returns.Should().NotBeNull().And.BeEmpty();
@@ -179,7 +184,8 @@ public class SourceMemberMaterializationTests
 		};
 		var provider = new EsqlQueryProvider(
 			new JsonSerializerOptions { TypeInfoResolver = EsqlTestMappingContext.Default, PropertyNamingPolicy = JsonNamingPolicy.CamelCase },
-			executor);
+			executor
+		);
 
 		var query = new EsqlQueryable<SourcedOrder>(provider)
 			.From("orders", MetadataField.Source)
@@ -203,7 +209,8 @@ public class SourceMemberMaterializationTests
 		};
 		var provider = new EsqlQueryProvider(
 			new JsonSerializerOptions { TypeInfoResolver = EsqlTestMappingContext.Default, PropertyNamingPolicy = JsonNamingPolicy.CamelCase },
-			executor);
+			executor
+		);
 
 		var query = new EsqlQueryable<SourcedOrder>(provider)
 			.From("orders", MetadataField.Source)
@@ -244,7 +251,8 @@ public class SourceMemberMaterializationTests
 		};
 		var provider = new EsqlQueryProvider(
 			new JsonSerializerOptions { TypeInfoResolver = EsqlTestMappingContext.Default, PropertyNamingPolicy = JsonNamingPolicy.CamelCase },
-			executor);
+			executor
+		);
 
 		var rows = new EsqlQueryable<SourcedOrder>(provider)
 			.From("orders")
@@ -257,7 +265,8 @@ public class SourceMemberMaterializationTests
 	private static EsqlQueryable<SourcedOrder> Orders(string responseJson, JsonSerializerOptions? options = null) =>
 		new(new EsqlQueryProvider(
 			options ?? new JsonSerializerOptions { TypeInfoResolver = EsqlTestMappingContext.Default, PropertyNamingPolicy = JsonNamingPolicy.CamelCase },
-			new CapturingQueryExecutor { ResponseJson = responseJson }));
+			new CapturingQueryExecutor { ResponseJson = responseJson }
+		));
 
 	private static string Document(string source) =>
 		"{\"columns\":[{\"name\":\"_source\",\"type\":\"_source\"}],\"values\":[[" + source + "]]}";
@@ -308,13 +317,13 @@ public class SourceMemberMaterializationTests
 	[Test]
 	public void Query_TheDocumentAsTheRow_ShapesNestedMembersAsTheTopLevelOnes()
 	{
-		var rows = Orders(
-				"""
-				{"columns":[{"name":"_source","type":"_source"}],"values":[
-				[{"reference":"A1","shipping":{"lines":{"sku":"s","qty":1}}}],
-				[{"reference":"A2","shipping":{"lines":null}}]
-				]}
-				""")
+		var response = """
+			{"columns":[{"name":"_source","type":"_source"}],"values":[
+			[{"reference":"A1","shipping":{"lines":{"sku":"s","qty":1}}}],
+			[{"reference":"A2","shipping":{"lines":null}}]
+			]}
+			""";
+		var rows = Orders(response)
 			.From("orders", MetadataField.Source)
 			.AsDocuments()
 			.ToList();
