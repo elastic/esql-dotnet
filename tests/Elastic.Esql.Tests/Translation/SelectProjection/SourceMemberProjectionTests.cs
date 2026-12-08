@@ -143,7 +143,7 @@ public class SourceMemberProjectionTests : EsqlTestBase
 
 		var act = () => query.ToString();
 
-		_ = act.Should().Throw<NotSupportedException>().WithMessage("*no longer carry after KEEP*MetadataField.Source*");
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*no longer carry after KEEP. Read the document before it.");
 	}
 
 	[Test]
@@ -156,7 +156,7 @@ public class SourceMemberProjectionTests : EsqlTestBase
 
 		var act = () => query.ToString();
 
-		_ = act.Should().Throw<NotSupportedException>().WithMessage("*which KEEP has removed from the rows*");
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*which KEEP has removed from the rows. Read the document before it.");
 	}
 
 	[Test]
@@ -169,7 +169,24 @@ public class SourceMemberProjectionTests : EsqlTestBase
 
 		var act = () => query.ToString();
 
-		_ = act.Should().Throw<NotSupportedException>().WithMessage("*which DROP has removed from the rows*");
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("*which DROP has removed from the rows. Keep _source there, or read the document before it.");
+	}
+
+	[Test]
+	public void Select_TheDocumentAfterAStats_ThrowsNotSupported()
+	{
+		// a STATS leaves only the groups and the aggregates, so the document can only be read before it
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.GroupBy(o => o.Reference)
+			.Select(g => new { g.Key, Count = g.Count() })
+			.Where(x => x.Count > 1)
+			.Select(x => new { x.Key, Doc = EsqlMetadata.Source });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*no longer carry after STATS. Read the document before it.");
 	}
 
 	[Test]
@@ -377,6 +394,33 @@ public class SourceMemberProjectionTests : EsqlTestBase
 			.ToString();
 
 		_ = esql.Should().StartWith("FROM logs METADATA _source").And.EndWith("| KEEP _source".NativeLineEndings());
+	}
+
+	[Test]
+	public void AsDocuments_AfterARawFragment_ReadsTheDocument()
+	{
+		// a raw fragment is not read here: Elasticsearch names a missing _source itself
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.RawEsql("WHERE total > 10")
+			.AsDocuments()
+			.ToString();
+
+		_ = esql.Should().StartWith("FROM orders METADATA _source").And.EndWith("| KEEP _source".NativeLineEndings());
+	}
+
+	[Test]
+	public void AsDocuments_AfterAFuse_ReadsTheDocument()
+	{
+		// FUSE merges the rows of the branches and keeps their columns
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Id | MetadataField.Index | MetadataField.Score | MetadataField.Source)
+			.Fork(b => b.Where(o => o.Total > 1).Take(10), b => b.Where(o => o.Total < 1).Take(10))
+			.Fuse()
+			.AsDocuments()
+			.ToString();
+
+		_ = esql.Should().Contain("| FUSE").And.EndWith("| KEEP _source".NativeLineEndings());
 	}
 
 	[Test]

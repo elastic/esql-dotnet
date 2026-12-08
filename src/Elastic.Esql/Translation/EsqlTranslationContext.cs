@@ -149,13 +149,7 @@ internal sealed class EsqlTranslationContext
 
 		var removedBy = FindCommandRemovingSource(Commands.Skip(fromIndex + 1));
 		if (removedBy is not null)
-		{
-			throw new NotSupportedException(requested
-				? $"{sourceAs} reads the document's _source, which {removedBy} has removed from the rows. "
-					+ "Keep _source there, or read the document before it."
-				: $"{sourceAs} reads the document's _source, which the rows no longer carry after {removedBy}. "
-					+ $"Request {nameof(MetadataField)}.{nameof(MetadataField.Source)} on From and keep it, or read the document before it.");
-		}
+			throw new NotSupportedException(SourceRemovedMessage(removedBy, requestedOnFrom: requested));
 
 		// without a FROM yet, an interceptor adds it after translation, and _source with it
 		if (from is not null && !requested)
@@ -164,6 +158,26 @@ internal sealed class EsqlTranslationContext
 		ActiveMetadata |= MetadataField.Source;
 		ReadsSource = true;
 		return sourceName;
+	}
+
+	/// <summary>
+	/// The refusal of a projection that reads <c>_source</c> after the command that removed it. After a <c>KEEP</c> or a
+	/// <c>STATS</c> it says only to read the document before the command.
+	/// </summary>
+	private static string SourceRemovedMessage(string removedBy, bool requestedOnFrom)
+	{
+		const string sourceAs = $"{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.SourceAs)}";
+
+		var removed = requestedOnFrom
+			? $"{sourceAs} reads the document's _source, which {removedBy} has removed from the rows."
+			: $"{sourceAs} reads the document's _source, which the rows no longer carry after {removedBy}.";
+
+		return removedBy switch
+		{
+			"KEEP" or "STATS" => $"{removed} Read the document before it.",
+			_ when requestedOnFrom => $"{removed} Keep _source there, or read the document before it.",
+			_ => $"{removed} Request {nameof(MetadataField)}.{nameof(MetadataField.Source)} on From and keep it, or read the document before it."
+		};
 	}
 
 	/// <summary>The first command after which the rows no longer hold <c>_source</c>, by its ES|QL name; null when they still do.</summary>

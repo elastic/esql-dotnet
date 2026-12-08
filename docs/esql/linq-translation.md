@@ -454,7 +454,7 @@ orders.AsDocuments()
 // FROM orders METADATA _source | KEEP _source
 ```
 
-`METADATA _source` is requested when the projection reads the document. The document has to be in the rows still. A `KEEP` without `_source`, a `DROP` or `RENAME` of it, a `STATS`, or a `FORK` branch that does one of these, leaves nothing to read and is refused. Request `MetadataField.Source` on `From` and keep it, or read the document before them.
+`METADATA _source` is requested when the projection reads the document. The document has to be in the rows still. A `KEEP` without `_source`, a `DROP` or `RENAME` of it, a `STATS`, or a `FORK` branch that does one of these, leaves nothing to read and is refused. Read the document before the command. After a `DROP`, a `RENAME` or a `FORK` branch, keeping `_source` there works too, with `MetadataField.Source` requested on `From`.
 
 A member is read at its path in the document, so a nested member such as `o.Shipping.Lines` works too. Each value is shaped by the member's type, at every depth:
 
