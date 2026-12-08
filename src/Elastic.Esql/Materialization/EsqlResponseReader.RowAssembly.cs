@@ -407,7 +407,7 @@ internal sealed partial class EsqlResponseReader
 			if (reader.TokenType == JsonTokenType.EndObject)
 				return true;
 
-			var node = FindChild(ref reader, level, plan.IgnoreCase);
+			var node = FindChild(ref reader, level, ignoreCase: plan.IgnoreCase);
 
 			if (!reader.Read())
 				return false;
@@ -588,7 +588,7 @@ internal sealed partial class EsqlResponseReader
 			if (reader.TokenType == JsonTokenType.EndObject)
 				return true;
 
-			var property = contract is null ? null : FindProperty(ref reader, contract, plan.IgnoreCase);
+			var property = contract is null ? null : FindProperty(ref reader, contract, ignoreCase: plan.IgnoreCase);
 
 			// the name as the document writes it, escapes included
 			var nameIsSequence = reader.HasValueSequence;

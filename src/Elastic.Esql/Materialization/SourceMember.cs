@@ -119,6 +119,6 @@ internal sealed class SourceValueShape
 		var typeInfo = JsonMetadataManager.TryResolveTypeInfo(type, options);
 		return converter is null && typeInfo is { Kind: JsonTypeInfoKind.Object or JsonTypeInfoKind.Enumerable }
 			? new SourceValueShape(typeInfo, wrapsSingleValue: false)
-			: new SourceValueShape(null, ColumnLayout.IsCollectionContract(type, typeInfo, converter, options));
+			: new SourceValueShape(null, wrapsSingleValue: ColumnLayout.IsCollectionContract(type, typeInfo, converter, options));
 	}
 }

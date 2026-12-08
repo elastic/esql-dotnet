@@ -114,7 +114,7 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 		var isQueryableMethod = declaringType == typeof(Queryable);
 		var isEsqlExtensionMethod = declaringType == typeof(EsqlQueryableExtensions);
 
-		ThrowIfUsingMembersReadFromSource(node, isQueryableMethod || isEsqlExtensionMethod);
+		ThrowIfUsingMembersReadFromSource(node, isQueryOperator: isQueryableMethod || isEsqlExtensionMethod);
 
 		switch (methodName)
 		{
@@ -377,7 +377,7 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 			if (argument is not UnaryExpression { Operand: LambdaExpression { Parameters: [var row] } lambda })
 				continue;
 
-			var read = new SourceMemberUseFinder(row, wholeRow, columns, Context).Find(lambda.Body);
+			var read = new SourceMemberUseFinder(row, wholeRow: wholeRow, columns, Context).Find(lambda.Body);
 			if (read is null)
 				continue;
 
