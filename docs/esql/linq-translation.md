@@ -436,7 +436,7 @@ Two consequences are worth stating. A parent that exists but whose projected lea
 
 ### Lists of objects from the document
 
-ES|QL returns a list of objects as one list per field: `lines.sku` and `lines.qty` arrive as two separate lists, which lose which quantity belongs to which product, and two equal values within a list collapse into one. The document as it was indexed is in `_source`, and a member can be read from there instead, by saying so in the projection:
+ES|QL returns a list of objects as one list per field: `lines.sku` and `lines.qty` arrive as two separate lists, which lose which quantity belongs to which product, and two equal values within a list collapse into one. `_source` holds the document as it was indexed, or as Elasticsearch rebuilds it on an index with synthetic `_source` (see the limits below), and a member can be read from there instead, by saying so in the projection:
 
 ```csharp
 // one member from the document, the rest from the columns
