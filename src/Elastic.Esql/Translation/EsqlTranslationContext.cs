@@ -125,7 +125,7 @@ internal sealed class EsqlTranslationContext
 	{
 		const string sourceName = "_source";
 		var marker = bindsRowMembers
-			? $"{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.SourceAs)}"
+			? TranslationExtensions.SourceAsName
 			: $"{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.Source)}";
 
 		if (InsideForkBranch && bindsRowMembers)

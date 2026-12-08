@@ -76,7 +76,7 @@ internal sealed class SelectMergingVisitor : ExpressionVisitor
 
 		protected override Expression VisitMethodCall(MethodCallExpression node)
 		{
-			if (node.Method.DeclaringType == typeof(EsqlMetadata) && node.Method.Name == nameof(EsqlMetadata.SourceAs))
+			if (node.IsSourceAsCall())
 			{
 				_found = true;
 				return node;

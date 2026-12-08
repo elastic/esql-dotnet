@@ -348,7 +348,7 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 			return;
 
 		var methodName = node.Method.Name;
-		const string sourceAs = $"{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.SourceAs)}";
+		const string sourceAs = TranslationExtensions.SourceAsName;
 
 		switch (methodName)
 		{

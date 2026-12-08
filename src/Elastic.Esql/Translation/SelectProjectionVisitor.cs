@@ -95,12 +95,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	/// </summary>
 	private void ClassifyLambda(LambdaExpression lambda)
 	{
-		if (lambda.Body is MethodCallExpression
-			{
-				Method: { Name: nameof(EsqlMetadata.SourceAs), DeclaringType: var rowDecl },
-				Arguments.Count: 0
-			}
-			&& rowDecl == typeof(EsqlMetadata))
+		if (lambda.Body is MethodCallExpression { Arguments.Count: 0 } && lambda.Body.IsSourceAsCall())
 		{
 			var sourceName = _context.RequestSourceOrThrow(bindsRowMembers: true);
 			_projections.Add(new ProjectionEntry(ProjectionKind.Keep, sourceName, sourceName, null));
@@ -118,15 +113,10 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	/// </summary>
 	private static void ThrowIfReadsAMemberAsTheRow(Expression body)
 	{
-		if (body.UnwrapConvertExpressions() is MethodCallExpression
-			{
-				Method: { Name: nameof(EsqlMetadata.SourceAs), DeclaringType: var declaringType },
-				Arguments.Count: 1
-			}
-			&& declaringType == typeof(EsqlMetadata))
+		if (body.UnwrapConvertExpressions().SourceAsMember() is not null)
 		{
 			throw new NotSupportedException(
-				$"{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.SourceAs)}(o.Member) reads a member of the result row from _source, "
+				$"{TranslationExtensions.SourceAsName}(o.Member) reads a member of the result row from _source, "
 				+ "so it has to be the value of one, as in \"Select(o => new { Lines = EsqlMetadata.SourceAs(o.Lines) })\".");
 		}
 	}
@@ -374,14 +364,9 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 
 		// EsqlMetadata.SourceAs(o.Member) -> the member is read from _source, which is kept;
 		// the member contributes no column of its own
-		if (sourceExpression is MethodCallExpression
-			{
-				Method: { Name: nameof(EsqlMetadata.SourceAs), DeclaringType: var sourceMemberDecl },
-				Arguments: [var sourceMember]
-			}
-			&& sourceMemberDecl == typeof(EsqlMetadata))
+		if (sourceExpression.SourceAsMember() is { } sourceMember)
 		{
-			const string sourceAs = $"{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.SourceAs)}";
+			const string sourceAs = TranslationExtensions.SourceAsName;
 
 			if (sourceMember.UnwrapConvertExpressions() is not MemberExpression member || !ExpressionTranslationHelpers.IsRootedInParameter(member))
 			{
@@ -418,11 +403,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 		}
 
 		// EsqlMetadata.SourceAs<T>() -> KEEP _source (target type is reflected by the destination property).
-		if (sourceExpression is MethodCallExpression
-			{
-				Method: { Name: nameof(EsqlMetadata.SourceAs), DeclaringType: var sourceAsDecl }
-			}
-			&& sourceAsDecl == typeof(EsqlMetadata))
+		if (sourceExpression.IsSourceAsCall())
 		{
 			var metaName = ResolveSourceMetadata();
 			_projections.Add(metaName == resultField
