@@ -271,6 +271,31 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_AnObjectFromTheDocumentAsTheRow_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => EsqlMetadata.SourceAs(o.Shipping));
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*has to be the value of one*");
+	}
+
+	[Test]
+	public void Select_AValueFromTheDocumentAsTheRow_ThrowsNotSupported()
+	{
+		// a single value takes the path of a scalar Select, which refuses it the same way
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => EsqlMetadata.SourceAs(o.Reference));
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*has to be the value of one*");
+	}
+
+	[Test]
 	public void Select_AfterAProjectionFromTheDocument_ThrowsNotSupported()
 	{
 		var query = CreateQuery<SourcedOrder>()
