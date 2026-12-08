@@ -112,7 +112,7 @@ public class SourceMemberMaterializationTests
 	}
 
 	[Test]
-	public void ReadRows_EachRowReadsItsOwnDocument()
+	public void ReadRows_TwoRows_EachReadsItsOwnDocument()
 	{
 		var rows = ReadRows<SourcedOrderDto>(Response("""{"lines":[{"sku":"a","qty":1}]}""", "{}"), Lines);
 
