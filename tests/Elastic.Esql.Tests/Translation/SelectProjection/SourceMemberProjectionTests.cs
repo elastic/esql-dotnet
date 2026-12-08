@@ -505,6 +505,21 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_TheSourcePropertyAfterAKeep_ThrowsNotSupported()
+	{
+		// the refusal names the property the projection wrote
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Keep("reference")
+			.Select(o => new { o.Reference, Doc = EsqlMetadata.Source });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("EsqlMetadata.Source reads the document's _source, which the rows no longer carry after KEEP. Read the document before it.");
+	}
+
+	[Test]
 	public void Select_TheSourcePropertyBesideAMemberFromTheDocument_DoesNotDependOnTheirOrder()
 	{
 		var sourceFirst = CreateQuery<SourcedOrder>()
