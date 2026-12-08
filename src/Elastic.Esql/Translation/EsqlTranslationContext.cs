@@ -66,6 +66,12 @@ internal sealed class EsqlTranslationContext
 	/// </summary>
 	public List<SourceMember> SourceMembers { get; } = [];
 
+	/// <summary>
+	/// True once the query reads <c>_source</c>: an interceptor that adds or replaces the <c>FROM</c> after
+	/// translation then gets <c>METADATA _source</c> on it as well.
+	/// </summary>
+	public bool ReadsSource { get; private set; }
+
 	/// <summary>True when the <c>FORK</c> command is in scope and <c>_fork</c> is therefore implicitly available.</summary>
 	public bool ForkActive { get; set; }
 
@@ -102,12 +108,6 @@ internal sealed class EsqlTranslationContext
 
 		return name;
 	}
-
-	/// <summary>
-	/// True once the query reads <c>_source</c>: an interceptor that adds or replaces the <c>FROM</c> after
-	/// translation then gets <c>METADATA _source</c> on it as well.
-	/// </summary>
-	public bool ReadsSource { get; private set; }
 
 	/// <summary>
 	/// Requests <c>METADATA _source</c> for a projection that reads the document, and returns its name.

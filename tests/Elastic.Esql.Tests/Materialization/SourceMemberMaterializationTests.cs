@@ -17,6 +17,7 @@ namespace Elastic.Esql.Tests.Materialization;
 public class SourceMemberMaterializationTests
 {
 	private static readonly SourceMember Lines = new("lines", ["lines"]);
+	private static readonly SourceMember WholeRow = new(string.Empty, []);
 
 	private static string Response(params string[] documents) =>
 		"{\"columns\":[{\"name\":\"reference\",\"type\":\"keyword\"},{\"name\":\"_source\",\"type\":\"_source\"}],\"values\":["
@@ -136,8 +137,6 @@ public class SourceMemberMaterializationTests
 		_ = Skus(query.ToList()[0].Lines).Should().Be("ax1,bx2");
 		_ = Skus((await query.AsEsqlQueryable().ToListAsync())[0].Lines).Should().Be("ax1,bx2");
 	}
-
-	private static readonly SourceMember WholeRow = new(string.Empty, []);
 
 	[Test]
 	public void ReadRows_TheDocumentAsTheRow_FillsEveryMember()
