@@ -198,7 +198,7 @@ internal sealed class EsqlTranslationContext
 					return "DROP";
 				case DropCommand:
 					continue;
-				case RenameCommand rename when rename.Fields.Any(field => Unquote(field.OldName.Trim()) == "_source"):
+				case RenameCommand rename when rename.Fields.Any(field => IsSourcePattern(field.OldName)):
 					return "RENAME";
 				case RenameCommand:
 					continue;
@@ -243,21 +243,16 @@ internal sealed class EsqlTranslationContext
 		return false;
 	}
 
-	/// <summary>Whether a <c>KEEP</c> or <c>DROP</c> field, possibly a wildcard pattern, names <c>_source</c>.</summary>
+	/// <summary>Whether a <c>KEEP</c>, <c>DROP</c> or <c>RENAME</c> field, possibly a wildcard pattern, names <c>_source</c>.</summary>
 	private static bool IsSourcePattern(string field)
 	{
-		var pattern = Unquote(field.Trim());
+		var pattern = string.Join(".", EsqlIdentifier.SplitColumnName(field.Trim()));
 		if (pattern.IndexOf('*') < 0)
 			return pattern == "_source";
 
 		var regex = "^" + string.Join(".*", pattern.Split('*').Select(Regex.Escape)) + "$";
 		return Regex.IsMatch("_source", regex);
 	}
-
-	private static string Unquote(string identifier) =>
-		identifier.Length >= 2 && identifier[0] == '`' && identifier[^1] == '`'
-			? identifier[1..^1].Replace("``", "`")
-			: identifier;
 
 	private Dictionary<Type, HashSet<string>>? _anonymousTypeFields;
 
