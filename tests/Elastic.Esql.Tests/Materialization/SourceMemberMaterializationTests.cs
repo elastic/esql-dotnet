@@ -142,7 +142,11 @@ public class SourceMemberMaterializationTests
 	public void ReadRows_TheDocumentAsTheRow_FillsEveryMember()
 	{
 		var rows = ReadRows<SourcedOrder>(
-			"""{"columns":[{"name":"_source","type":"_source"}],"values":[[{"reference":"A1","total":9.5,"lines":[{"sku":"a","qty":1}],"shipping":{"lines":[{"sku":"s","qty":2}]}}]]}""",
+			"""
+			{"columns":[{"name":"_source","type":"_source"}],"values":[
+			[{"reference":"A1","total":9.5,"lines":[{"sku":"a","qty":1}],"shipping":{"lines":[{"sku":"s","qty":2}]}}]
+			]}
+			""",
 			WholeRow);
 
 		_ = rows[0].Reference.Should().Be("A1");
@@ -167,7 +171,11 @@ public class SourceMemberMaterializationTests
 	{
 		var executor = new CapturingQueryExecutor
 		{
-			ResponseJson = """{"columns":[{"name":"_source","type":"_source"}],"values":[[{"reference":"A1","lines":[{"sku":"a","qty":1},{"sku":"b","qty":2}]}]]}"""
+			ResponseJson = """
+				{"columns":[{"name":"_source","type":"_source"}],"values":[
+				[{"reference":"A1","lines":[{"sku":"a","qty":1},{"sku":"b","qty":2}]}]
+				]}
+				"""
 		};
 		var provider = new EsqlQueryProvider(
 			new JsonSerializerOptions { TypeInfoResolver = EsqlTestMappingContext.Default, PropertyNamingPolicy = JsonNamingPolicy.CamelCase },
@@ -301,7 +309,12 @@ public class SourceMemberMaterializationTests
 	public void Query_TheDocumentAsTheRow_ShapesNestedMembersAsTheTopLevelOnes()
 	{
 		var rows = Orders(
-				"""{"columns":[{"name":"_source","type":"_source"}],"values":[[{"reference":"A1","shipping":{"lines":{"sku":"s","qty":1}}}],[{"reference":"A2","shipping":{"lines":null}}]]}""")
+				"""
+				{"columns":[{"name":"_source","type":"_source"}],"values":[
+				[{"reference":"A1","shipping":{"lines":{"sku":"s","qty":1}}}],
+				[{"reference":"A2","shipping":{"lines":null}}]
+				]}
+				""")
 			.From("orders", MetadataField.Source)
 			.AsDocuments()
 			.ToList();
