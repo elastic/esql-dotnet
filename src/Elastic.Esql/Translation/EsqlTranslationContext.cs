@@ -8,10 +8,13 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 using Elastic.Esql.Core;
 using Elastic.Esql.Formatting;
+using Elastic.Esql.Materialization;
 using Elastic.Esql.QueryModel;
+using Elastic.Esql.QueryModel.Commands;
 
 namespace Elastic.Esql.Translation;
 
@@ -57,6 +60,18 @@ internal sealed class EsqlTranslationContext
 	/// </summary>
 	public MetadataField ActiveMetadata { get; set; } = MetadataField.None;
 
+	/// <summary>
+	/// The members the last projection declared as read from <c>_source</c>, with
+	/// <c>EsqlMetadata.SourceAs(o.Member)</c>.
+	/// </summary>
+	public List<SourceMember> SourceMembers { get; } = [];
+
+	/// <summary>
+	/// True once the query reads <c>_source</c>: an interceptor that adds or replaces the <c>FROM</c> after
+	/// translation then gets <c>METADATA _source</c> on it as well.
+	/// </summary>
+	public bool ReadsSource { get; private set; }
+
 	/// <summary>True when the <c>FORK</c> command is in scope and <c>_fork</c> is therefore implicitly available.</summary>
 	public bool ForkActive { get; set; }
 
@@ -94,20 +109,168 @@ internal sealed class EsqlTranslationContext
 		return name;
 	}
 
+	/// <summary>
+	/// Requests <c>METADATA _source</c> for a projection that reads the document, and returns its name.
+	/// <c>_source</c> is added to the <c>FROM</c> command when it was not requested there, or to the one an
+	/// interceptor adds when the query has none yet. Either way the document has to be in the rows still:
+	/// a <c>KEEP</c> without it, a <c>DROP</c> or <c>RENAME</c> of it, a <c>STATS</c>, or a <c>FORK</c>
+	/// branch that does one of these, leaves the projection nothing to read, and is refused.
+	/// </summary>
+	/// <param name="bindsRowMembers">
+	/// True for <c>EsqlMetadata.SourceAs</c> as the row or as the value of a member, which read the document into the row:
+	/// after a projection the row is no longer the document, so these are refused there. False for the property
+	/// <c>EsqlMetadata.Source</c>, which the refusals then name.
+	/// </param>
+	public string RequestSourceOrThrow(bool bindsRowMembers)
+	{
+		const string sourceName = "_source";
+		var marker = bindsRowMembers
+			? TranslationExtensions.SourceAsName
+			: $"{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.Source)}";
+
+		if (InsideForkBranch && bindsRowMembers)
+		{
+			throw new NotSupportedException(
+				$"{marker} cannot be used inside a FORK branch, whose rows the FORK hands on without the members "
+				+ $"it would read. Read the document after the FORK, as in .Fork(...).AsDocuments(), with "
+				+ $"{nameof(MetadataField)}.{nameof(MetadataField.Source)} requested on From.");
+		}
+
+		if (HasProjected && bindsRowMembers)
+		{
+			throw new NotSupportedException(
+				$"{marker} reads the document into the row, which a projection before it has already replaced. "
+				+ "Read the document in the first projection, and filter or sort before it.");
+		}
+
+		var fromIndex = Commands.FindIndex(command => command is FromCommand);
+		if (fromIndex < 0 && Commands.OfType<SourceCommand>().Any())
+			throw new NotSupportedException($"{marker} reads the document's _source, which only a FROM command provides.");
+
+		var from = fromIndex < 0 ? null : (FromCommand)Commands[fromIndex];
+		var requested = from is not null && (from.Metadata & MetadataField.Source) != 0;
+
+		var removedBy = FindCommandRemovingSource(Commands.Skip(fromIndex + 1));
+		if (removedBy is not null)
+			throw new NotSupportedException(SourceRemovedMessage(marker, removedBy, requestedOnFrom: requested));
+
+		// without a FROM yet, an interceptor adds it after translation, and _source with it
+		if (from is not null && !requested)
+			Commands[fromIndex] = new FromCommand(from.IndexPattern, from.Metadata | MetadataField.Source);
+
+		ActiveMetadata |= MetadataField.Source;
+		ReadsSource = true;
+		return sourceName;
+	}
+
+	/// <summary>
+	/// The refusal of a projection that reads <c>_source</c> after the command that removed it. After a <c>KEEP</c> or a
+	/// <c>STATS</c> it says only to read the document before the command.
+	/// </summary>
+	private static string SourceRemovedMessage(string marker, string removedBy, bool requestedOnFrom)
+	{
+		var removed = requestedOnFrom
+			? $"{marker} reads the document's _source, which {removedBy} has removed from the rows."
+			: $"{marker} reads the document's _source, which the rows no longer carry after {removedBy}.";
+
+		return removedBy switch
+		{
+			"KEEP" or "STATS" => $"{removed} Read the document before it.",
+			_ when requestedOnFrom => $"{removed} Keep _source there, or read the document before it.",
+			_ => $"{removed} Request {nameof(MetadataField)}.{nameof(MetadataField.Source)} on From and keep it, or read the document before it."
+		};
+	}
+
+	/// <summary>The first command after which the rows no longer hold <c>_source</c>, by its ES|QL name; null when they still do.</summary>
+	private static string? FindCommandRemovingSource(IEnumerable<QueryCommand> commands)
+	{
+		foreach (var command in commands)
+		{
+			switch (command)
+			{
+				case WhereCommand or SortCommand or LimitCommand or EvalCommand or LookupJoinCommand:
+					continue;
+				case KeepCommand keep when keep.Fields.Any(IsSourcePattern):
+					continue;
+				case KeepCommand:
+					return "KEEP";
+				case DropCommand drop when drop.Fields.Any(IsSourcePattern):
+					return "DROP";
+				case DropCommand:
+					continue;
+				case RenameCommand rename when rename.Fields.Any(field => IsSourcePattern(field.OldName)):
+					return "RENAME";
+				case RenameCommand:
+					continue;
+				case ForkCommand fork when fork.Branches.Any(BranchRemovesSource):
+					return "FORK";
+				case ForkCommand:
+					continue;
+				case StatsCommand:
+					return "STATS";
+				default:
+					// COMPLETION and FUSE keep the columns; a raw fragment is not read here, and Elasticsearch
+					// names a missing _source itself
+					continue;
+			}
+		}
+
+		return null;
+	}
+
+	/// <summary>Whether a <c>FORK</c> branch, as its ES|QL fragments write it, removes <c>_source</c> from its rows.</summary>
+	private static bool BranchRemovesSource(ForkBranch branch)
+	{
+		foreach (var fragment in branch.Fragments)
+		{
+			var text = fragment.Trim();
+			var space = text.IndexOf(' ');
+			var name = (space < 0 ? text : text[..space]).ToUpperInvariant();
+			var rest = space < 0 ? string.Empty : text[(space + 1)..];
+
+			switch (name)
+			{
+				case "KEEP" when !rest.Split(',').Any(IsSourcePattern):
+				case "DROP" when rest.Split(',').Any(IsSourcePattern):
+				case "RENAME" when rest.Split(',').Any(rename => IsSourcePattern(rename.Split([" AS ", " as "], StringSplitOptions.None)[0])):
+				case "STATS":
+					return true;
+				default:
+					continue;
+			}
+		}
+
+		return false;
+	}
+
+	/// <summary>Whether a <c>KEEP</c>, <c>DROP</c> or <c>RENAME</c> field, possibly a wildcard pattern, names <c>_source</c>.</summary>
+	private static bool IsSourcePattern(string field)
+	{
+		var pattern = string.Join(".", EsqlIdentifier.SplitColumnName(field.Trim()));
+		if (pattern.IndexOf('*') < 0)
+			return pattern == "_source";
+
+		var regex = "^" + string.Join(".*", pattern.Split('*').Select(Regex.Escape)) + "$";
+		return Regex.IsMatch("_source", regex);
+	}
+
 	private Dictionary<Type, HashSet<string>>? _anonymousTypeFields;
 
 	/// <summary>
-	/// Resolves a field name from a declaring type and member, handling anonymous types
-	/// by applying <see cref="JsonSerializerOptions.PropertyNamingPolicy"/> instead of
-	/// looking up registered type metadata. The returned name is ES|QL-escaped via
-	/// <see cref="EsqlIdentifier.EscapeColumnName"/>.
+	/// Resolves a field name from a declaring type and member, as <see cref="ResolveJsonName"/> does. The returned
+	/// name is ES|QL-escaped via <see cref="EsqlIdentifier.EscapeColumnName"/>.
 	/// </summary>
 	public string ResolveFieldName(Type declaringType, MemberInfo member) =>
-		EsqlIdentifier.EscapeColumnName(
-			declaringType.IsDefined(typeof(CompilerGeneratedAttribute), false)
-				? SerializerOptions.PropertyNamingPolicy?.ConvertName(member.Name) ?? member.Name
-				: Metadata.ResolvePropertyName(declaringType, member)
-		);
+		EsqlIdentifier.EscapeColumnName(ResolveJsonName(declaringType, member));
+
+	/// <summary>
+	/// Resolves the JSON name of a member, unescaped, handling anonymous types by applying
+	/// <see cref="JsonSerializerOptions.PropertyNamingPolicy"/> instead of looking up registered type metadata.
+	/// </summary>
+	public string ResolveJsonName(Type declaringType, MemberInfo member) =>
+		declaringType.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false)
+			? SerializerOptions.PropertyNamingPolicy?.ConvertName(member.Name) ?? member.Name
+			: Metadata.ResolvePropertyName(declaringType, member);
 
 	/// <summary>
 	/// Registers the resolved field names for an anonymous type, extracted from a <see cref="NewExpression"/>.

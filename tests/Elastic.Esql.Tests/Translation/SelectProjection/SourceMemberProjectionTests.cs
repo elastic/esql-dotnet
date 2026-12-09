@@ -1,0 +1,538 @@
+// Licensed to Elasticsearch B.V under one or more agreements.
+// Elasticsearch B.V licenses this file to you under the Apache 2.0 License.
+// See the LICENSE file in the project root for more information
+
+namespace Elastic.Esql.Tests.Translation.SelectProjection;
+
+/// <summary>
+/// A member of a projection declared as read from <c>_source</c> with
+/// <c>EsqlMetadata.SourceAs(o.Member)</c>: the document is kept, and the member contributes
+/// no column of its own.
+/// </summary>
+public class SourceMemberProjectionTests : EsqlTestBase
+{
+	[Test]
+	public void Select_AMemberFromTheDocument_KeepsSource()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Total = o.Total, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | KEEP reference, total, _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
+	public void Select_TwoMembersFromTheDocument_KeepSourceOnce()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto
+			{
+				Reference = o.Reference,
+				Lines = EsqlMetadata.SourceAs(o.Lines),
+				Returns = EsqlMetadata.SourceAs(o.Returns)
+			})
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | KEEP reference, _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
+	public void Select_AMemberFromTheDocumentIntoAnAnonymousType_KeepsSource()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new { o.Reference, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | KEEP reference, _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
+	public void Select_SourceAsOfSomethingOtherThanAMember_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new { Lines = EsqlMetadata.SourceAs(new List<SourcedLine>()) });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*takes a member of the document*");
+	}
+
+	[Test]
+	public void Select_AMemberFromTheDocumentWithoutSourceRequested_RequestsIt()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Where(o => o.Total > 10)
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | WHERE total > 10.0
+            | KEEP reference, _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
+	public void Select_AMemberFromTheDocumentWithOtherMetadataRequested_AddsSource()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Id)
+			.Select(o => new { EsqlMetadata.Id, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.ToString();
+
+		_ = esql.Should().Contain("FROM orders METADATA _id, _source");
+	}
+
+	[Test]
+	public void Select_TheWholeRowWithoutSourceRequested_RequestsIt()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.AsDocuments()
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | KEEP _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
+	public void Select_TheDocumentIntoAMemberWithoutSourceRequested_RequestsIt()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new { o.Reference, Document = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | RENAME _source AS document
+            | KEEP reference, document
+            """.NativeLineEndings());
+	}
+
+	[Test]
+	public void Select_AMemberFromTheDocumentAfterAKeep_ThrowsNotSupported()
+	{
+		// the KEEP has dropped the document from the rows by the time the projection reads it
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Keep("reference", "lines")
+			.Select(o => new { Lines = EsqlMetadata.SourceAs(o.Lines) });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*no longer carry after KEEP. Read the document before it.");
+	}
+
+	[Test]
+	public void AsDocuments_AfterAKeepWithoutTheDocument_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Keep("reference")
+			.AsDocuments();
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*which KEEP has removed from the rows. Read the document before it.");
+	}
+
+	[Test]
+	public void AsDocuments_AfterADropMatchingTheDocument_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Drop("_*")
+			.AsDocuments();
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("*which DROP has removed from the rows. Keep _source there, or read the document before it.");
+	}
+
+	[Test]
+	public void Select_TheDocumentAfterAStats_ThrowsNotSupported()
+	{
+		// a STATS leaves only the groups and the aggregates, so the document can only be read before it
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.GroupBy(o => o.Reference)
+			.Select(g => new { g.Key, Count = g.Count() })
+			.Where(x => x.Count > 1)
+			.Select(x => new { x.Key, Doc = EsqlMetadata.Source });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*no longer carry after STATS. Read the document before it.");
+	}
+
+	[Test]
+	public void AsDocuments_AfterAKeepOfTheDocument_ReadsIt()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Keep("reference", "_source")
+			.AsDocuments()
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | KEEP reference, _source
+            | KEEP _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
+	public void AsDocuments_WithOtherMetadataRequested_KeepsOnlyTheDocument()
+	{
+		// the document is the row: an _id beside it would be a member the target may not have
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Id)
+			.AsDocuments()
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _id, _source
+            | KEEP _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
+	public void AsDocuments_AfterAFork_ReadsTheDocumentEveryBranchKept()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Fork(b => b.Where(o => o.Total > 1).Take(10), b => b.Where(o => o.Total < 1).Take(10))
+			.AsDocuments()
+			.ToString();
+
+		_ = esql.Should().EndWith("| KEEP _source".NativeLineEndings());
+	}
+
+	[Test]
+	public void Fork_ABranchReadingTheDocument_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Fork(b => b.Where(o => o.Total > 1).Select(o => EsqlMetadata.SourceAs<SourcedOrder>()), b => b.Where(o => o.Total < 1));
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*inside a FORK branch*AsDocuments()*");
+	}
+
+	[Test]
+	public void Select_AMemberFromTheDocumentIntoANestedObject_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Shipping = new SourcedShipping { Lines = EsqlMetadata.SourceAs(o.Lines) } });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*not of an object nested in it*");
+	}
+
+	[Test]
+	public void Select_AMemberFromTheDocumentAsTheRow_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => EsqlMetadata.SourceAs(o.Lines));
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*has to be the value of one*");
+	}
+
+	[Test]
+	public void Select_AnObjectFromTheDocumentAsTheRow_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => EsqlMetadata.SourceAs(o.Shipping));
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*has to be the value of one*");
+	}
+
+	[Test]
+	public void Select_AValueFromTheDocumentAsTheRow_ThrowsNotSupported()
+	{
+		// a single value takes the path of a scalar Select, which refuses it the same way
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => EsqlMetadata.SourceAs(o.Reference));
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*has to be the value of one*");
+	}
+
+	[Test]
+	public void Select_AfterAProjectionFromTheDocument_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.Take(5)
+			.Select(d => new { d.Reference, d.Lines });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*A Select after a projection that reads members*");
+	}
+
+	[Test]
+	public void Where_OnAMemberReadFromTheDocument_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = EsqlMetadata.SourceAs(o.Reference) })
+			.Where(d => d.Reference == "A");
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*'Where' cannot use d.Reference*");
+	}
+
+	[Test]
+	public void Where_OnAColumnAfterAProjectionFromTheDocument_StaysOnTheColumn()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.Where(d => d.Reference == "A")
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | KEEP reference, _source
+            | WHERE reference == "A"
+            """.NativeLineEndings());
+	}
+
+	[Test]
+	public void OrderBy_AfterTheDocumentAsTheRow_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.AsDocuments()
+			.OrderBy(o => o.Total);
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*hold only _source*");
+	}
+
+	[Test]
+	public void Select_AfterAWhereOnAColumnOfAProjectionFromTheDocument_ThrowsNotSupported()
+	{
+		// the Where keeps the two Selects apart; the second would keep a column that lines never had
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Total = o.Total, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.Where(d => d.Total > 10)
+			.Select(d => new { d.Reference, d.Lines });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("*A Select after a projection that reads members*Project what is needed in that projection.");
+	}
+
+	[Test]
+	public void Keep_AfterAProjectionFromTheDocument_ThrowsNotSupported()
+	{
+		// a KEEP reshapes the columns the members are read with, even when it names none of them
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.Keep("reference");
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("'Keep' after a projection that reads members with EsqlMetadata.SourceAs is not supported. Apply it before the projection.");
+	}
+
+	[Test]
+	public void Completion_AfterAProjectionFromTheDocument_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.Completion("reference", InferenceEndpoints.OpenAi.Gpt41);
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("'Completion' after a projection that reads members with EsqlMetadata.SourceAs is not supported. Apply it before the projection.");
+	}
+
+	[Test]
+	public void LookupJoin_AMemberOfTheLookupSideFromTheDocument_ThrowsNotSupported()
+	{
+		var query = CreateQuery<LogEntry>()
+			.From("employees")
+			.LookupJoin<LogEntry, LanguageLookup, int, object>(
+				"languages_lookup",
+				outer => outer.StatusCode,
+				inner => inner.LanguageCode,
+				(outer, inner) => new { outer.Message, Name = EsqlMetadata.SourceAs(inner!.LanguageName) }
+			);
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*member of the lookup side*");
+	}
+
+	[Test]
+	public void AsDocuments_AfterAProjection_ThrowsNotSupported()
+	{
+		// merged, the second Select would drop the first: Total would come from the document, not from the projection
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrder { Reference = o.Reference, Total = o.Total * 0.8 })
+			.AsDocuments();
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*a projection before it has already replaced*");
+	}
+
+	[Test]
+	public void Select_AMemberFromTheDocumentAfterAProjection_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Lines = o.Lines })
+			.Select(d => new { d.Reference, Lines = EsqlMetadata.SourceAs(d.Lines) });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*a projection before it has already replaced*");
+	}
+
+	[Test]
+	public void Select_AMemberFromTheDocumentMergedIntoTheRow_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.Select(d => d.Lines);
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*has to be the value of one*");
+	}
+
+	[Test]
+	public void AsDocuments_AfterACompletion_ReadsTheDocument()
+	{
+		// COMPLETION adds a column and keeps the others
+		var esql = CreateQuery<LogEntry>()
+			.From("logs")
+			.Completion("message", InferenceEndpoints.OpenAi.Gpt41)
+			.AsDocuments()
+			.ToString();
+
+		_ = esql.Should().StartWith("FROM logs METADATA _source").And.EndWith("| KEEP _source".NativeLineEndings());
+	}
+
+	[Test]
+	public void AsDocuments_AfterARawFragment_ReadsTheDocument()
+	{
+		// a raw fragment is not read here: Elasticsearch names a missing _source itself
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.RawEsql("WHERE total > 10")
+			.AsDocuments()
+			.ToString();
+
+		_ = esql.Should().StartWith("FROM orders METADATA _source").And.EndWith("| KEEP _source".NativeLineEndings());
+	}
+
+	[Test]
+	public void AsDocuments_AfterAFuse_ReadsTheDocument()
+	{
+		// FUSE merges the rows of the branches and keeps their columns
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Id | MetadataField.Index | MetadataField.Score | MetadataField.Source)
+			.Fork(b => b.Where(o => o.Total > 1).Take(10), b => b.Where(o => o.Total < 1).Take(10))
+			.Fuse()
+			.AsDocuments()
+			.ToString();
+
+		_ = esql.Should().Contain("| FUSE").And.EndWith("| KEEP _source".NativeLineEndings());
+	}
+
+	[Test]
+	public void Select_TheSourcePropertyWithoutTheFlag_RequestsIt()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new { o.Reference, Doc = EsqlMetadata.Source })
+			.ToString();
+
+		_ = esql.Should().StartWith("FROM orders METADATA _source");
+	}
+
+	[Test]
+	public void Select_TheSourcePropertyAfterAKeep_ThrowsNotSupported()
+	{
+		// the refusal names the property the projection wrote
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Keep("reference")
+			.Select(o => new { o.Reference, Doc = EsqlMetadata.Source });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("EsqlMetadata.Source reads the document's _source, which the rows no longer carry after KEEP. Read the document before it.");
+	}
+
+	[Test]
+	public void Select_TheSourcePropertyBesideAMemberFromTheDocument_DoesNotDependOnTheirOrder()
+	{
+		var sourceFirst = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new { Doc = EsqlMetadata.Source, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.ToString();
+		var memberFirst = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new { Lines = EsqlMetadata.SourceAs(o.Lines), Doc = EsqlMetadata.Source })
+			.ToString();
+
+		_ = sourceFirst.Should().StartWith("FROM orders METADATA _source");
+		_ = memberFirst.Should().StartWith("FROM orders METADATA _source");
+	}
+}

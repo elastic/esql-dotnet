@@ -6,6 +6,7 @@ using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Elastic.Esql.Materialization;
 
@@ -192,6 +193,15 @@ internal sealed partial class EsqlResponseReader
 			}
 
 			var leaf = layout.LeafNodesByColumnIndex[colIndex];
+			if (leaf.SourceRead is { } plan)
+			{
+				if (!TryWriteSourceMembers(ref reader, source, plan, rowBuffer, ref needsComma))
+					return false;
+
+				colIndex++;
+				continue;
+			}
+
 			if (needsComma)
 				rowBuffer.Write((byte)',');
 			needsComma = true;
@@ -322,6 +332,15 @@ internal sealed partial class EsqlResponseReader
 				if (slice.IsNull)
 					continue;
 
+				if (child.SourceRead is { } plan)
+				{
+					var document = new ReadOnlySequence<byte>(values.Slice(slice.Start, slice.Length).ToArray());
+					var documentReader = new Utf8JsonReader(document);
+					if (!documentReader.Read() || !TryWriteSourceMembers(ref documentReader, document, plan, buffer, ref needsComma))
+						throw new JsonException("The _source column holds an incomplete document.");
+					continue;
+				}
+
 				if (needsComma)
 					buffer.Write((byte)',');
 				needsComma = true;
@@ -346,6 +365,279 @@ internal sealed partial class EsqlResponseReader
 				buffer.Write((byte)'}');
 			}
 		}
+	}
+
+	/// <summary>
+	/// Writes the declared members from the <c>_source</c> document the reader is positioned on, in one pass
+	/// over the document, or every property of the document when the document is the row. Each value is
+	/// shaped by the contract of the member it fills, at every depth: a single value where the contract has a
+	/// collection is written as a list of one, and a null under a property the contract declares is left out,
+	/// so the property keeps its initializer. A member the document does not hold is left out too.
+	/// Returns false when the buffer ends inside the document; the caller then retries with more data.
+	/// </summary>
+	private static bool TryWriteSourceMembers(
+		ref Utf8JsonReader reader,
+		in ReadOnlySequence<byte> source,
+		SourceReadPlan plan,
+		PooledBufferWriter row,
+		ref bool needsComma) =>
+		reader.TokenType != JsonTokenType.StartObject
+			? reader.TrySkip()
+			: plan.IsWholeRow
+				? TryWriteShapedProperties(ref reader, source, plan.Row, plan, row, ref needsComma)
+				: TryWriteSourceLevel(ref reader, source, plan.Members, plan, row, ref needsComma);
+
+	/// <summary>
+	/// Walks one object of the document along the declared paths: a property that is the end of a path is
+	/// written under each member bound to it, and one that leads deeper is walked in turn.
+	/// </summary>
+	private static bool TryWriteSourceLevel(
+		ref Utf8JsonReader reader,
+		in ReadOnlySequence<byte> source,
+		SourcePathNode level,
+		SourceReadPlan plan,
+		PooledBufferWriter row,
+		ref bool needsComma)
+	{
+		while (true)
+		{
+			if (!reader.Read())
+				return false;
+
+			if (reader.TokenType == JsonTokenType.EndObject)
+				return true;
+
+			var node = FindChild(ref reader, level, ignoreCase: plan.IgnoreCase);
+
+			if (!reader.Read())
+				return false;
+
+			if (node is null || reader.TokenType == JsonTokenType.Null)
+			{
+				if (!reader.TrySkip())
+					return false;
+				continue;
+			}
+
+			if (node.Bindings.Count == 1 && node.Children.Count == 0)
+			{
+				var binding = node.Bindings[0];
+				if (needsComma)
+					row.Write((byte)',');
+				needsComma = true;
+
+				row.Write(binding.PrefixBytes);
+				if (!TryWriteShapedValue(ref reader, source, binding.Shape, plan, row))
+					return false;
+				continue;
+			}
+
+			if (node.Bindings.Count == 0)
+			{
+				if (reader.TokenType == JsonTokenType.StartObject)
+				{
+					if (!TryWriteSourceLevel(ref reader, source, node, plan, row, ref needsComma))
+						return false;
+				}
+				else if (!reader.TrySkip())
+					return false;
+				continue;
+			}
+
+			// the value fills several members, or one member and the members below it: it is read once per use
+			var start = reader.TokenStartIndex;
+			if (!reader.TrySkip())
+				return false;
+			var value = source.Slice(start, reader.BytesConsumed - start);
+
+			foreach (var binding in node.Bindings)
+			{
+				if (needsComma)
+					row.Write((byte)',');
+				needsComma = true;
+
+				row.Write(binding.PrefixBytes);
+				var valueReader = new Utf8JsonReader(value);
+				if (!valueReader.Read() || !TryWriteShapedValue(ref valueReader, value, binding.Shape, plan, row))
+					throw new JsonException("The _source column holds an incomplete value.");
+			}
+
+			if (node.Children.Count > 0)
+			{
+				var valueReader = new Utf8JsonReader(value);
+				if (!valueReader.Read())
+					throw new JsonException("The _source column holds an incomplete value.");
+				if (valueReader.TokenType == JsonTokenType.StartObject
+					&& !TryWriteSourceLevel(ref valueReader, value, node, plan, row, ref needsComma))
+					throw new JsonException("The _source column holds an incomplete value.");
+			}
+		}
+	}
+
+	/// <summary>The level below <paramref name="level"/> named by the property the reader is positioned on, if any.</summary>
+	private static SourcePathNode? FindChild(ref Utf8JsonReader reader, SourcePathNode level, bool ignoreCase)
+	{
+		foreach (var child in level.Children)
+		{
+			if (reader.ValueTextEquals(child.NameUtf8))
+				return child;
+		}
+
+		if (!ignoreCase || level.Children.Count == 0)
+			return null;
+
+		var name = reader.GetString();
+		foreach (var child in level.Children)
+		{
+			if (string.Equals(child.Name, name, StringComparison.OrdinalIgnoreCase))
+				return child;
+		}
+
+		return null;
+	}
+
+	/// <summary>
+	/// Writes the value the reader is positioned on, as <paramref name="shape"/> says: an object is walked against its
+	/// contract's properties, a collection's elements against the shape of its element, and a single value where the
+	/// contract has a collection is written as a list of one. Any other value is copied as the document holds it, and
+	/// wrapped in a list where the columns would wrap it.
+	/// </summary>
+	private static bool TryWriteShapedValue(
+		ref Utf8JsonReader reader,
+		in ReadOnlySequence<byte> source,
+		SourceValueShape shape,
+		SourceReadPlan plan,
+		PooledBufferWriter row)
+	{
+		if (reader.TokenType == JsonTokenType.Null)
+			return TryCopyCurrentValue(ref reader, source, row);
+
+		if (shape.Contract is not { } contract)
+		{
+			if (!shape.WrapsSingleValue || reader.TokenType == JsonTokenType.StartArray)
+				return TryCopyCurrentValue(ref reader, source, row);
+
+			row.Write((byte)'[');
+			if (!TryCopyCurrentValue(ref reader, source, row))
+				return false;
+			row.Write((byte)']');
+			return true;
+		}
+
+		if (contract.Kind == JsonTypeInfoKind.Object)
+		{
+			if (reader.TokenType != JsonTokenType.StartObject)
+				return TryCopyCurrentValue(ref reader, source, row);
+
+			row.Write((byte)'{');
+			var needsComma = false;
+			if (!TryWriteShapedProperties(ref reader, source, contract, plan, row, ref needsComma))
+				return false;
+			row.Write((byte)'}');
+			return true;
+		}
+
+		var element = plan.ElementOf(contract);
+		row.Write((byte)'[');
+		if (reader.TokenType != JsonTokenType.StartArray)
+		{
+			// Elasticsearch takes a single value where the mapping holds several
+			if (!TryWriteShapedValue(ref reader, source, element, plan, row))
+				return false;
+			row.Write((byte)']');
+			return true;
+		}
+
+		var first = true;
+		while (true)
+		{
+			if (!reader.Read())
+				return false;
+			if (reader.TokenType == JsonTokenType.EndArray)
+				break;
+			if (!first)
+				row.Write((byte)',');
+			first = false;
+			if (!TryWriteShapedValue(ref reader, source, element, plan, row))
+				return false;
+		}
+
+		row.Write((byte)']');
+		return true;
+	}
+
+	/// <summary>
+	/// Writes the properties of the object the reader is positioned on, without its braces, each shaped by the
+	/// contract's property of the same name. A null under a property the contract declares is left out, so the
+	/// property keeps its initializer; a property the contract does not declare is copied, for the serializer
+	/// to ignore or refuse as its options say.
+	/// </summary>
+	private static bool TryWriteShapedProperties(
+		ref Utf8JsonReader reader,
+		in ReadOnlySequence<byte> source,
+		JsonTypeInfo? contract,
+		SourceReadPlan plan,
+		PooledBufferWriter row,
+		ref bool needsComma)
+	{
+		while (true)
+		{
+			if (!reader.Read())
+				return false;
+
+			if (reader.TokenType == JsonTokenType.EndObject)
+				return true;
+
+			var property = contract is null ? null : FindProperty(ref reader, contract, ignoreCase: plan.IgnoreCase);
+
+			// the name as the document writes it, escapes included
+			var nameIsSequence = reader.HasValueSequence;
+			var nameSequence = nameIsSequence ? reader.ValueSequence : default;
+			var nameSpan = nameIsSequence ? default : reader.ValueSpan;
+
+			if (!reader.Read())
+				return false;
+
+			if (property is not null && reader.TokenType == JsonTokenType.Null)
+				continue;
+
+			if (needsComma)
+				row.Write((byte)',');
+			needsComma = true;
+
+			row.Write((byte)'"');
+			if (nameIsSequence)
+				row.Write(nameSequence);
+			else
+				row.Write(nameSpan);
+			row.Write("\":"u8);
+
+			var shape = property is null ? SourceValueShape.Copy : plan.ShapeOf(property);
+			if (!TryWriteShapedValue(ref reader, source, shape, plan, row))
+				return false;
+		}
+	}
+
+	private static JsonPropertyInfo? FindProperty(ref Utf8JsonReader reader, JsonTypeInfo contract, bool ignoreCase)
+	{
+		var properties = contract.Properties;
+		for (var i = 0; i < properties.Count; i++)
+		{
+			if (reader.ValueTextEquals(properties[i].Name))
+				return properties[i];
+		}
+
+		if (!ignoreCase || properties.Count == 0)
+			return null;
+
+		var name = reader.GetString();
+		for (var i = 0; i < properties.Count; i++)
+		{
+			if (string.Equals(properties[i].Name, name, StringComparison.OrdinalIgnoreCase))
+				return properties[i];
+		}
+
+		return null;
 	}
 
 	private static bool TryCopyScalarValue(ref Utf8JsonReader reader, in ReadOnlySequence<byte> source, RowAssemblyBuffers buffers)

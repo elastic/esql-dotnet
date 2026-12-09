@@ -200,7 +200,7 @@ FROM books METADATA _id, _index, _score
 
 ### Using the `EsqlMetadata` marker
 
-`EsqlMetadata.X` is a marker member that emits the corresponding underscore-prefixed identifier when used in a `Where`, `OrderBy`, `Select`, or `Fuse` lambda. The translator validates that the matching `MetadataField` was requested on `From` and throws a clear error otherwise.
+`EsqlMetadata.X` is a marker member that emits the corresponding underscore-prefixed identifier when used in a `Where`, `OrderBy`, `Select`, or `Fuse` lambda. The translator validates that the matching `MetadataField` was requested on `From` and throws a clear error otherwise. In a `Select` outside a `FORK` branch, `EsqlMetadata.Source` requests `METADATA _source` itself instead, as `EsqlMetadata.SourceAs` does (see [lists of objects from the document](linq-translation.md#lists-of-objects-from-the-document)).
 
 ```csharp
 await client.CreateQuery<Book>()

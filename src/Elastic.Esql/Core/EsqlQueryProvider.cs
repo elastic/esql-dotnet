@@ -2,6 +2,7 @@
 // Elasticsearch B.V licenses this file to you under the Apache 2.0 License.
 // See the LICENSE file in the project root for more information
 
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -15,6 +16,7 @@ using Elastic.Esql.Extensions;
 using Elastic.Esql.Generation;
 using Elastic.Esql.Materialization;
 using Elastic.Esql.QueryModel;
+using Elastic.Esql.QueryModel.Commands;
 using Elastic.Esql.Translation;
 using Elastic.Esql.Validation;
 
@@ -28,6 +30,7 @@ public sealed class EsqlQueryProvider : IQueryProvider
 {
 	private readonly IEsqlQueryExecutor _executor;
 	private readonly EsqlResponseReader _reader;
+	private readonly ConcurrentDictionary<string, EsqlResponseReader> _sourceReaders = new(StringComparer.Ordinal);
 
 	/// <summary>Centralized STJ metadata manager with provider-scoped caching.</summary>
 	internal JsonMetadataManager Metadata { get; }
@@ -138,7 +141,7 @@ public sealed class EsqlQueryProvider : IQueryProvider
 			.ConfigureAwait(false);
 		await using var responseDisposal = response.ConfigureAwait(false);
 
-		var result = await _reader.ReadScalarAsync<TResult>(response.Body, cancellationToken)
+		var result = await ReaderFor(query).ReadScalarAsync<TResult>(response.Body, cancellationToken)
 			.ConfigureAwait(false);
 
 		ValidateScalarCardinality(expression, result.RowCount);
@@ -174,7 +177,7 @@ public sealed class EsqlQueryProvider : IQueryProvider
 			.ConfigureAwait(false);
 		await using var responseDisposal = response.ConfigureAwait(false);
 
-		await using var results = await _reader.ReadRowsAsync<TElement>(response.Body, cancellationToken: cancellationToken).ConfigureAwait(false);
+		await using var results = await ReaderFor(query).ReadRowsAsync<TElement>(response.Body, cancellationToken: cancellationToken).ConfigureAwait(false);
 		await foreach (var item in results.Rows.ConfigureAwait(false).WithCancellation(cancellationToken))
 			yield return item;
 	}
@@ -183,6 +186,11 @@ public sealed class EsqlQueryProvider : IQueryProvider
 	internal EsqlQuery TranslateExpression(Expression expression, bool inlineParameters)
 	{
 		Verify.NotNull(expression);
+
+		// Options without a resolver resolve no member until they are made read-only with the reflection resolver, which
+		// the reader does at the first read. Translation names the members of a query before any read.
+		if (Metadata.Options.TypeInfoResolver is null)
+			JsonMetadataManager.TryMakeReadOnly(Metadata.Options);
 
 		var visitor = new EsqlExpressionVisitor(this, inlineParameters);
 
@@ -193,7 +201,32 @@ public sealed class EsqlQueryProvider : IQueryProvider
 	internal EsqlQuery TranslateAndIntercept(Expression expression, bool inlineParameters)
 	{
 		var query = TranslateExpression(expression, inlineParameters);
-		return Interceptor is not null ? Interceptor.Intercept(query) : query;
+		if (Interceptor is null)
+			return query;
+
+		var intercepted = Interceptor.Intercept(query);
+		intercepted.SourceMembers = query.SourceMembers;
+		intercepted.ReadsSource = query.ReadsSource;
+		return query.ReadsSource ? WithSourceRequested(intercepted) : intercepted;
+	}
+
+	/// <summary>
+	/// A query that reads <c>_source</c>, with <c>METADATA _source</c> on its <c>FROM</c>: an interceptor may have added
+	/// the <c>FROM</c> after translation, or replaced it with one that does not request it.
+	/// </summary>
+	private static EsqlQuery WithSourceRequested(EsqlQuery query)
+	{
+		var commands = query.Commands.ToList();
+		var fromIndex = commands.FindIndex(command => command is FromCommand);
+		if (fromIndex < 0 || commands[fromIndex] is not FromCommand from || (from.Metadata & MetadataField.Source) != 0)
+			return query;
+
+		commands[fromIndex] = new FromCommand(from.IndexPattern, from.Metadata | MetadataField.Source);
+
+		var requested = query.WithCommands(commands);
+		requested.SourceMembers = query.SourceMembers;
+		requested.ReadsSource = true;
+		return requested;
 	}
 
 	/// <summary>Submits an async ES|QL query from a LINQ expression. Used by extension methods.</summary>
@@ -207,8 +240,9 @@ public sealed class EsqlQueryProvider : IQueryProvider
 
 		try
 		{
-			var result = _reader.ReadRows<T>(response.Body, requireId: requireId);
-			return new EsqlAsyncQuery<T>(_executor, result, response, _reader, request);
+			var reader = ReaderFor(query);
+			var result = reader.ReadRows<T>(response.Body, requireId: requireId);
+			return new EsqlAsyncQuery<T>(_executor, result, response, reader, request);
 		}
 		catch
 		{
@@ -250,8 +284,9 @@ public sealed class EsqlQueryProvider : IQueryProvider
 
 		try
 		{
-			var result = await _reader.ReadRowsAsync<T>(response.Body, requireId: requireId, cancellationToken).ConfigureAwait(false);
-			return new EsqlAsyncQuery<T>(_executor, result, response, _reader, request);
+			var reader = ReaderFor(query);
+			var result = await reader.ReadRowsAsync<T>(response.Body, requireId: requireId, cancellationToken).ConfigureAwait(false);
+			return new EsqlAsyncQuery<T>(_executor, result, response, reader, request);
 		}
 		catch
 		{
@@ -301,7 +336,7 @@ public sealed class EsqlQueryProvider : IQueryProvider
 	{
 		EnsureTypedMaterializationFormat(query);
 		using var response = _executor.ExecuteQuery(BuildRequest(esql, query, query.Format));
-		var result = _reader.ReadScalar<TResult>(response.Body);
+		var result = ReaderFor(query).ReadScalar<TResult>(response.Body);
 
 		ValidateScalarCardinality(expression, result.RowCount);
 		return result.Value!;
@@ -313,7 +348,7 @@ public sealed class EsqlQueryProvider : IQueryProvider
 		var (esql, query) = TranslateAndFormat(expression);
 		EnsureTypedMaterializationFormat(query);
 		using var response = _executor.ExecuteQuery(BuildRequest(esql, query, query.Format));
-		using var results = _reader.ReadRows<TElement>(response.Body);
+		using var results = ReaderFor(query).ReadRows<TElement>(response.Body);
 
 		foreach (var item in results.Rows)
 			yield return item;
@@ -392,6 +427,15 @@ public sealed class EsqlQueryProvider : IQueryProvider
 			AsyncOptions = asyncOptions,
 			Format = format
 		};
+
+	/// <summary>
+	/// The reader for a query: the shared one, or, when the projection reads members from
+	/// <c>_source</c>, one that binds them, kept per declaration so its layouts are cached too.
+	/// </summary>
+	private EsqlResponseReader ReaderFor(EsqlQuery query) =>
+		query.SourceMembers.Count == 0
+			? _reader
+			: _sourceReaders.GetOrAdd(SourceMember.Signature(query.SourceMembers), _ => new EsqlResponseReader(Metadata, query.SourceMembers));
 
 	private (string Esql, EsqlQuery Query) TranslateAndFormat(Expression expression)
 	{

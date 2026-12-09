@@ -53,7 +53,7 @@ Use the `EsqlMetadata` static marker class to reference these fields inside lamb
 // FROM books METADATA _score | SORT _score DESC | LIMIT 10
 ```
 
-See the [vector and hybrid search guide](vector-search.md#document-metadata) for the full pattern, including `SourceAs<T>` typed `_source` projection and auto-retention through subsequent `KEEP` commands.
+See the [vector and hybrid search guide](vector-search.md#document-metadata) for the full pattern, including `SourceAs<T>` typed `_source` projection and auto-retention through subsequent `KEEP` commands. To read a list of objects from `_source`, see [Lists of objects from the document](#lists-of-objects-from-the-document).
 
 ## Field name resolution
 
@@ -433,6 +433,56 @@ query.Select(l => new LogDto
 The guard has to read through the path it tests: `l.Host == null ? null : new HostDto { Name = l.Agent.Name }` is refused, since dropping it would give a value to a row that has no host.
 
 Two consequences are worth stating. A parent that exists but whose projected leaves are all null comes back as null, the same as a missing parent, because the row carries nothing to tell the two apart. And the member has to be able to hold that null, so it cannot be declared non-nullable, while a member without an annotation, as a consumer building without nullable reference types has everywhere, passes; the "without an initializer" half of that condition cannot be checked at translation time, so `HostDto? Host { get; set; } = new()` yields an empty object rather than null.
+
+### Lists of objects from the document
+
+ES|QL returns a list of objects as one list per field: `lines.sku` and `lines.qty` arrive as two separate lists, which lose which quantity belongs to which product, and two equal values within a list collapse into one. `_source` holds the document as it was indexed, or as Elasticsearch rebuilds it on an index with synthetic `_source` (see the limits below), and a member can be read from there instead, by saying so in the projection:
+
+```csharp
+// one member from the document, the rest from the columns
+orders.Select(o => new OrderDto
+{
+    Reference = o.Reference,
+    Total = o.Total,
+    Lines = EsqlMetadata.SourceAs(o.Lines)
+})
+// FROM orders METADATA _source | KEEP reference, total, _source
+
+// the whole row from the document
+orders.Select(o => EsqlMetadata.SourceAs<Order>())
+orders.AsDocuments()
+// FROM orders METADATA _source | KEEP _source
+```
+
+`METADATA _source` is requested when the projection reads the document. The document has to be in the rows still. A `KEEP` without `_source`, a `DROP` or `RENAME` of it, a `STATS`, or a `FORK` branch that does one of these, leaves nothing to read and is refused. Read the document before the command. After a `DROP`, a `RENAME` or a `FORK` branch, keeping `_source` there works too, with `MetadataField.Source` requested on `From`.
+
+A member is read at its path in the document, so a nested member such as `o.Shipping.Lines` works too. Each value is shaped by the member's type, at every depth:
+
+- a single value where the type has a list is read as a list of one;
+- a null, or a property the document does not hold, keeps the value the type initializes it with;
+- property names match as the serializer options say, with or without regard to case.
+
+`SourceAs` fills a member of the result row itself. It is refused:
+
+- inside an object nested in the result: read the parent object instead, as in `Shipping = EsqlMetadata.SourceAs(o.Shipping)`;
+- as the row itself, as in `Select(o => EsqlMetadata.SourceAs(o.Lines))`;
+- inside a `FORK` branch: read the document after the `FORK`, as in `.Fork(...).AsDocuments()`;
+- on the lookup side of a join, because `_source` is the document of the outer side.
+
+`AsDocuments()` is the same as the `Select` above, so it ends the columns. When the document is the row, only `_source` is kept, even with other metadata requested on `From`.
+
+A projection that reads the document into the row has to be the first one: after another projection the row is no longer the document, so `SourceAs` there is refused.
+
+After a projection that reads the document, the members it reads have no column, and after the whole row only `_source` is left. A `Where`, an `OrderBy` or any other operator that uses those members is refused, and so is a later `Select`: filter and sort before the projection, and project what is needed in it. `Keep`, `Drop`, `Fork`, `Fuse`, `LookupJoin`, `LeftJoin`, `Completion`, `RawEsql`, `Join`, `GroupJoin` and `SelectMany` change the columns, so they are refused after it even when they use none of those members: apply them before the projection. `Take`, `First` and `Count` work as before.
+
+Two limits come from `_source` itself:
+
+- `_source` keeps the keys as they were indexed. A document indexed as `{"shipping.lines": [...]}` fills the columns `shipping.lines.sku` and `shipping.lines.qty`, but the reader looks for `shipping` and then `lines` inside it, so `SourceAs(o.Shipping.Lines)` stays empty and `AsDocuments()` leaves `Shipping` null.
+- On an index with [synthetic `_source`](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/mapping-source-field), the document is rebuilt from the indexed values, and arrays of objects are moved to the leaves: `{"foo":[{"bar":1},{"bar":2}]}` comes back as `{"foo":{"bar":[1,2]}}`. There the pairing within a list is lost in `_source` too.
+
+`EsqlMetadata.Source` itself is a property and stays the whole document as a `JsonObject`; the member form is an overload of `SourceAs`. In a projection, the property requests `METADATA _source` as `SourceAs` does.
+
+Reading `_source` costs the size of the document per row. Where the pairing within a list is not needed, a columnar model answers without it: keep the fields as parallel lists (`List<string> Skus`, `List<int> Quantities`), or store the list as a JSON string in a keyword field and deserialize it with a `JsonConverter` on the property.
 
 ## KEEP and DROP extensions
 

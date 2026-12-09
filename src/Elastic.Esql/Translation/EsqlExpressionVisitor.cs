@@ -82,7 +82,11 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 			!Context.Parameters.HasParameters ? null : Context.Parameters,
 			queryOptions: Context.QueryOptions,
 			executorOptions: Context.ExecutorOptions
-		);
+		)
+		{
+			SourceMembers = [.. Context.SourceMembers],
+			ReadsSource = Context.ReadsSource
+		};
 	}
 
 	protected override Expression VisitConstant(ConstantExpression node)
@@ -109,6 +113,8 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 		var declaringType = node.Method.DeclaringType;
 		var isQueryableMethod = declaringType == typeof(Queryable);
 		var isEsqlExtensionMethod = declaringType == typeof(EsqlQueryableExtensions);
+
+		ThrowIfUsingMembersReadFromSource(node, isQueryOperator: isQueryableMethod || isEsqlExtensionMethod);
 
 		switch (methodName)
 		{
@@ -301,6 +307,11 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 				return;
 			}
 
+			// A Select that hands the row back as it is after a projection that reads _source leaves that
+			// projection, and the members it reads from the document, as they were.
+			if (Context.SourceMembers.Count > 0 && IsIdentitySelector(lambda))
+				return;
+
 			// A computed single value is projected into the result column, as the member of a one-member row.
 			ScalarSelectVisitor.ThrowIfConversionChangesTheValue(lambda);
 			var kind = ScalarSelectVisitor.Classify(lambda);
@@ -318,7 +329,101 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 			// since within this selector the parameter is still the row that came before.
 			Context.HasProjected |= !IsIdentitySelector(lambda);
 
-			ProjectionEmitter.Emit(result, retainMetadata: kind == ScalarSelectorKind.None);
+			// When the document is the row, the metadata columns would be members of a row that is the document
+			// alone, as for a single value.
+			var documentIsTheRow = Context.SourceMembers is [{ Path.Count: 0 }];
+			ProjectionEmitter.Emit(result, retainMetadata: kind == ScalarSelectorKind.None && !documentIsTheRow);
+		}
+	}
+
+	/// <summary>
+	/// After a projection that reads members from <c>_source</c>, with <c>EsqlMetadata.SourceAs</c>, those members
+	/// have no column, and when the document is the row only <c>_source</c> is left. An operator that would read
+	/// one of them, or reshape the columns, has nothing to work on and is refused; limiting and counting the rows
+	/// stay as they are.
+	/// </summary>
+	private void ThrowIfUsingMembersReadFromSource(MethodCallExpression node, bool isQueryOperator)
+	{
+		if (Context.SourceMembers.Count == 0 || !isQueryOperator)
+			return;
+
+		var methodName = node.Method.Name;
+		const string sourceAs = TranslationExtensions.SourceAsName;
+
+		switch (methodName)
+		{
+			case nameof(Queryable.Select):
+				if (node.Arguments is [_, UnaryExpression { Operand: LambdaExpression selector }] && IsIdentitySelector(selector))
+					return;
+
+				throw new NotSupportedException(
+					$"A Select after a projection that reads members with {sourceAs} is not supported: those members have no "
+					+ "column for it to read. Project what is needed in that projection.");
+
+			case nameof(EsqlQueryableExtensions.Keep) or nameof(EsqlQueryableExtensions.Drop)
+				or nameof(EsqlQueryableExtensions.Fork) or nameof(EsqlQueryableExtensions.Fuse)
+				or nameof(EsqlQueryableExtensions.LookupJoin) or nameof(EsqlQueryableExtensions.LeftJoin)
+				or nameof(EsqlQueryableExtensions.Completion) or nameof(EsqlQueryableExtensions.RawEsql)
+				or nameof(Queryable.Join) or nameof(Queryable.GroupJoin) or nameof(Queryable.SelectMany):
+				throw new NotSupportedException(
+					$"'{methodName}' after a projection that reads members with {sourceAs} is not supported. Apply it before the projection.");
+		}
+
+		var wholeRow = Context.SourceMembers.Any(member => member.Path.Count == 0);
+		var columns = new HashSet<string>(Context.SourceMembers.Select(member => member.Column), StringComparer.Ordinal);
+
+		foreach (var argument in node.Arguments.Skip(1))
+		{
+			if (argument is not UnaryExpression { Operand: LambdaExpression { Parameters: [var row] } lambda })
+				continue;
+
+			var read = new SourceMemberUseFinder(row, wholeRow: wholeRow, columns, Context).Find(lambda.Body);
+			if (read is null)
+				continue;
+
+			throw new NotSupportedException(
+				wholeRow
+					? $"'{methodName}' cannot use {read}: after a projection that reads the whole row with {sourceAs}, the rows "
+						+ $"hold only _source. Apply '{methodName}' before that projection."
+					: $"'{methodName}' cannot use {read}, which the projection before it reads with {sourceAs} and which "
+						+ $"therefore has no column. Apply '{methodName}' before that projection."
+			);
+		}
+	}
+
+	/// <summary>Finds a use of the row, in a lambda after a projection that reads _source, that has no column to read.</summary>
+	private sealed class SourceMemberUseFinder(
+		ParameterExpression row,
+		bool wholeRow,
+		HashSet<string> columns,
+		EsqlTranslationContext context) : ExpressionVisitor
+	{
+		private Expression? _found;
+
+		public Expression? Find(Expression body)
+		{
+			_ = Visit(body);
+			return _found;
+		}
+
+		protected override Expression VisitMember(MemberExpression node)
+		{
+			if (_found is null && node.Expression?.UnwrapConvertExpressions() == row
+				&& (wholeRow || columns.Contains(node.ResolveFieldName(context.Metadata))))
+			{
+				_found = node;
+				return node;
+			}
+
+			return base.VisitMember(node);
+		}
+
+		protected override Expression VisitParameter(ParameterExpression node)
+		{
+			if (_found is null && wholeRow && node == row)
+				_found = node;
+
+			return node;
 		}
 	}
 
