@@ -307,9 +307,10 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 				return;
 			}
 
-			// A Select that hands the row back as it is after a projection that reads _source leaves that
-			// projection, and the members it reads from the document, as they were.
-			if (Context.SourceMembers.Count > 0 && IsIdentitySelector(lambda))
+			// A Select that hands the row back as it is projects nothing: the rows, and what the projection before it reads
+			// from the document, stay as they were. Translated, it would be a projection of no member, whose KEEP holds
+			// only the metadata.
+			if (IsIdentitySelector(lambda))
 				return;
 
 			// A computed single value is projected into the result column, as the member of a one-member row.
@@ -323,11 +324,9 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 				? projectionVisitor.TranslateValue(lambda.Body, ScalarSelectVisitor.ResultMemberOf(lambda.ReturnType))
 				: projectionVisitor.Translate(lambda);
 
-			// From here the rows are whatever the selector built, not the document, unless
-			// the selector hands the row back as it is: an identity Select projects nothing
-			// of its own and leaves the document where it was. Raised after the translation,
-			// since within this selector the parameter is still the row that came before.
-			Context.HasProjected |= !IsIdentitySelector(lambda);
+			// From here the rows are whatever the selector built, not the document. Raised after the translation, since
+			// within this selector the parameter is still the row that came before.
+			Context.HasProjected = true;
 
 			ProjectionEmitter.Emit(result, retainMetadata: kind == ScalarSelectorKind.None);
 		}

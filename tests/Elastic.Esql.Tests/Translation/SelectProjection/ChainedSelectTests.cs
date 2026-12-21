@@ -39,6 +39,41 @@ public class ChainedSelectTests : EsqlTestBase
 	}
 
 	[Test]
+	public void ChainedSelect_IdentityAfterATake_KeepsEveryColumn()
+	{
+		// translated, the identity was a projection of no member, whose KEEP held only the metadata
+		var esql = CreateQuery<LogEntry>()
+			.From("logs-*", MetadataField.Id)
+			.Select(l => new { l.Message, l.StatusCode })
+			.Take(5)
+			.Select(x => x)
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+			FROM logs-* METADATA _id
+			| KEEP message, statusCode, _id
+			| LIMIT 5
+			""".NativeLineEndings());
+	}
+
+	[Test]
+	public void Select_IdentityAfterAWhere_KeepsEveryColumn()
+	{
+		var esql = CreateQuery<LogEntry>()
+			.From("logs-*", MetadataField.Id)
+			.Where(l => l.StatusCode > 1)
+			.Select(l => l)
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+			FROM logs-* METADATA _id
+			| WHERE statusCode > 1
+			""".NativeLineEndings());
+	}
+
+	[Test]
 	public void ChainedSelect_NarrowToTwoFields_SingleKeep()
 	{
 		var esql = CreateQuery<LogEntry>()

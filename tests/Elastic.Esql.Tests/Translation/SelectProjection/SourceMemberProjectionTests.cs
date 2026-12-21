@@ -771,6 +771,40 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_AnIdentitySelectAfterATakeOfTheDocumentTakenIntoAMember_KeepsTheProjection()
+	{
+		// translated, the identity kept only _source, and total came back 0
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new { o.Total, _source = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.Take(1)
+			.Select(x => x)
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | KEEP total, _source
+            | LIMIT 1
+            """.NativeLineEndings());
+	}
+
+	[Test]
+	public void Where_InsideTheDocumentAfterAnIdentitySelect_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedDocumentDto { Reference = o.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.Take(1)
+			.Select(d => d)
+			.Where(d => d.Order!.Total > 0);
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("'Where' cannot use d.Order.Total*");
+	}
+
+	[Test]
 	public void Select_TheRowAsAWholeAfterAMemberFromTheDocument_ThrowsNotSupported()
 	{
 		// the second selector takes the row whole, so it has no member to take from the first: the two stay apart

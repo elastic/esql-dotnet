@@ -418,6 +418,8 @@ query
 // | KEEP message
 ```
 
+A `Select(x => x)` that hands the row back as it is projects nothing, wherever it stands: merged with the `Select` before it, or after a `Take`, a `Where` or any other operator, the rows stay as they were.
+
 ### Null-guarded nested projections
 
 A selection of a nested object usually arrives guarded, the shape a GraphQL layer emits for `parent { child }`. The guard is dropped and the leaves are projected, which is exact because a branch whose leaf columns are all null is omitted from the row, so the member falls back to its default:
