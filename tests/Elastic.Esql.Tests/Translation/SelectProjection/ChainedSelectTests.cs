@@ -219,6 +219,49 @@ public class ChainedSelectTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_AnObjectBuiltUnderACastToItsBaseTypeConvertedByAnOperator_ThrowsNotSupported()
+	{
+		// the projection builds an object, declared as its base type: the operator computes Quantity + 1.5 from it
+		var act = () => CreateQuery<ConvertibleQuantity>()
+			.From("amounts")
+			.Select(q => (ConvertibleQuantity)new DerivedQuantity { Quantity = q.Quantity })
+			.Take(1)
+			.Select(q => (double)q)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts ConvertibleQuantity to Double can change the value*");
+	}
+
+	[Test]
+	public void Select_AnObjectBuiltUnderACastToObjectConvertedByAnOperator_ThrowsNotSupported()
+	{
+		var act = () => CreateQuery<ConvertibleQuantity>()
+			.From("amounts")
+			.Select(q => (object)new ConvertibleQuantity { Quantity = q.Quantity })
+			.Take(1)
+			.Select(o => (double)(ConvertibleQuantity)o)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts ConvertibleQuantity to Double can change the value*");
+	}
+
+	[Test]
+	public void Select_AStructBuiltUnderACastToNullableConvertedByAnOperator_ThrowsNotSupported()
+	{
+		var act = () => CreateQuery<ConvertibleUnit>()
+			.From("units")
+			.Select(u => (ConvertibleUnit?)new ConvertibleUnit(u.Quantity))
+			.Take(1)
+			.Select(u => (double)(ConvertibleUnit)u!)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts ConvertibleUnit to Double can change the value*");
+	}
+
+	[Test]
 	public void Select_AValueHandedBackAsObjectThenConvertedByAnOperator_ReadsTheValue()
 	{
 		// the rows hold the value the first Select read, through the cast to object as well: the operator converts that value

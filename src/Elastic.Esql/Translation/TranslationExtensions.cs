@@ -71,6 +71,20 @@ internal static class TranslationExtensions
 	}
 
 	/// <summary>
+	/// The expression without the conversions that hand its value on as it is: a cast with no operator to a type the value
+	/// already is, such as <c>object</c>, a base type or its own nullable form. A numeric conversion, or one an operator
+	/// defines, stays.
+	/// </summary>
+	public static Expression WithoutConversionsThatKeepTheValue(this Expression expression)
+	{
+		while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } conversion
+			&& (conversion.Type.IsAssignableFrom(conversion.Operand.Type) || Nullable.GetUnderlyingType(conversion.Type) == conversion.Operand.Type))
+			expression = conversion.Operand;
+
+		return expression;
+	}
+
+	/// <summary>
 	/// Whether a raw ES|QL fragment is the given command. Keywords are case-insensitive and any
 	/// whitespace may follow them, so "limit 10" and a tab-separated "LIMIT\t10" are both a LIMIT.
 	/// </summary>

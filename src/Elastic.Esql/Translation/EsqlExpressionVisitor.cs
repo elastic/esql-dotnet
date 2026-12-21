@@ -517,16 +517,8 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 	/// <c>object</c>, a base type or its own nullable form. A conversion that can change the value, as a numeric one or one
 	/// an operator defines, makes the selector a projection of its own, which is checked and translated as such.
 	/// </summary>
-	private static bool IsIdentitySelector(LambdaExpression lambda)
-	{
-		var body = lambda.Body;
-
-		while (body is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } convert
-			&& (convert.Type.IsAssignableFrom(convert.Operand.Type) || Nullable.GetUnderlyingType(convert.Type) == convert.Operand.Type))
-			body = convert.Operand;
-
-		return lambda.Parameters.Count == 1 && body == lambda.Parameters[0];
-	}
+	private static bool IsIdentitySelector(LambdaExpression lambda) =>
+		lambda.Parameters.Count == 1 && lambda.Body.WithoutConversionsThatKeepTheValue() == lambda.Parameters[0];
 
 	private void VisitOrderBy(MethodCallExpression node, bool descending)
 	{
@@ -973,9 +965,10 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 	/// <summary>
 	/// Whether the rows a Select reads are objects, members and all: the documents of the <c>FROM</c>, or what a projection
 	/// that builds an object, or takes the whole document, made of them, through the operators that hand the rows on as
-	/// they are, a Select that hands the row back as another type it already is included. Rows that a Select of a single
-	/// value made, as <c>Select(q =&gt; q.Quantity)</c>, hold that value, whatever its type; rows of any other kind, as
-	/// those of a join or of a raw fragment, are not judged.
+	/// they are, a Select that hands the row back as another type it already is included. What a projection builds stays
+	/// an object through a conversion that keeps the value, as in <c>Select(q =&gt; (Base)new Derived { ... })</c>. Rows
+	/// that a Select of a single value made, as <c>Select(q =&gt; q.Quantity)</c>, hold that value, whatever its type;
+	/// rows of any other kind, as those of a join or of a raw fragment, are not judged.
 	/// </summary>
 	private static bool RowsAreObjects(Expression source)
 	{
@@ -987,7 +980,8 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 		{
 			ConstantExpression constant => ResolveQueryableElementType(constant.Type) is { } element && !TypeHelper.IsSingleValueType(element),
 			MethodCallExpression { Method.Name: nameof(Queryable.Select), Arguments: [_, UnaryExpression { Operand: LambdaExpression selector }] } =>
-				selector.Body is NewExpression or MemberInitExpression || selector.Body.IsSourceAsCall(),
+				selector.Body.WithoutConversionsThatKeepTheValue() is var built
+				&& (built is NewExpression or MemberInitExpression || built.IsSourceAsCall()),
 			_ => false
 		};
 	}
