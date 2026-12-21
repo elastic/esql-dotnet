@@ -521,6 +521,37 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_AnIdentitySelectAfterAMemberFromTheDocument_KeepsTheProjection()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.Select(x => x)
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | KEEP reference, _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
+	public void Select_TheRowAsAWholeAfterAMemberFromTheDocument_ThrowsNotSupported()
+	{
+		// the second selector takes the row whole, so it has no member to take from the first: the two stay apart
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedOrderDto { Reference = o.Reference, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.Select(x => new { Order = x });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select after a projection that reads members with EsqlMetadata.SourceAs is not supported*");
+	}
+
+	[Test]
 	public void Select_TheSourcePropertyBesideAMemberFromTheDocument_DoesNotDependOnTheirOrder()
 	{
 		var sourceFirst = CreateQuery<SourcedOrder>()

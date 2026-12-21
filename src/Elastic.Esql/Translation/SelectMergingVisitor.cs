@@ -37,6 +37,10 @@ internal sealed class SelectMergingVisitor : ExpressionVisitor
 		if (innerLambda is null || outerLambda is null)
 			return visited;
 
+		// an identity Select hands the rows of the Select before it back as they are: it is dropped, and that projection stays
+		if (outerLambda.Body == outerLambda.Parameters[0])
+			return innerSelect;
+
 		// a selector that reads the document reads it into the row; merged, it would drop the projection before it
 		// without a word, so the two stay apart and the translation refuses the second
 		if (ReadsTheDocument(outerLambda.Body))
@@ -135,6 +139,15 @@ internal sealed class SelectMergingVisitor : ExpressionVisitor
 	) : ExpressionVisitor
 	{
 		public bool Success { get; private set; } = true;
+
+		// the row taken as a whole has no member to take from the projection before it: the two Selects stay apart
+		protected override Expression VisitParameter(ParameterExpression node)
+		{
+			if (node == parameter)
+				Success = false;
+
+			return node;
+		}
 
 		protected override Expression VisitMember(MemberExpression node)
 		{

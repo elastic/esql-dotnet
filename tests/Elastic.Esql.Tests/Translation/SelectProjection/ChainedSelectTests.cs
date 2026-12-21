@@ -23,6 +23,22 @@ public class ChainedSelectTests : EsqlTestBase
 	}
 
 	[Test]
+	public void ChainedSelect_IdentityAfterAProjection_KeepsTheProjection()
+	{
+		var esql = CreateQuery<LogEntry>()
+			.From("logs-*")
+			.Select(l => new { l.Message, l.StatusCode })
+			.Select(x => x)
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+			FROM logs-*
+			| KEEP message, statusCode
+			""".NativeLineEndings());
+	}
+
+	[Test]
 	public void ChainedSelect_NarrowToTwoFields_SingleKeep()
 	{
 		var esql = CreateQuery<LogEntry>()
