@@ -921,6 +921,42 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Where_InsideTheDocumentOfAnObjectALaterSelectKeeps_ThrowsNotSupported()
+	{
+		// KEEP hit.* keeps hit.order, which still holds the document: WHERE hit.order.total would name no column
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedHitDto { Reference = o.Reference, Hit = new SourcedHit { Order = EsqlMetadata.SourceAs<SourcedOrder>() } })
+			.Take(1)
+			.Select(d => new { d.Hit })
+			.Where(x => x.Hit!.Order!.Total > 1);
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("'Where' cannot use x.Hit.Order.Total*");
+	}
+
+	[Test]
+	public void Select_AnObjectThatHoldsTheDocumentInAMember_KeepsIt()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedHitDto { Reference = o.Reference, Hit = new SourcedHit { Order = EsqlMetadata.SourceAs<SourcedOrder>() } })
+			.Take(1)
+			.Select(d => new { d.Hit })
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | RENAME _source AS hit.order
+            | KEEP reference, hit.order
+            | LIMIT 1
+            | KEEP hit.*
+            """.NativeLineEndings());
+	}
+
+	[Test]
 	public void Select_AfterAForkWhoseBranchesRenamedTheDocument_KeepsNoSource()
 	{
 		// renamed to order in every branch, _source is no column after the FORK: kept again, Elasticsearch answers Unknown column

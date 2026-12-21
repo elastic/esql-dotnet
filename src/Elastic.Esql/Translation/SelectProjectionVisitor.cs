@@ -34,6 +34,11 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	// itself for a member named so
 	private readonly List<DocumentMember> _documentMembers = [];
 
+	// the members that hold the whole document in the rows before this projection, and those of them it keeps inside an
+	// object it keeps whole, by their paths in its own rows
+	private List<DocumentPath> _documentPathsBefore = [];
+	private readonly List<DocumentPath> _carriedDocumentPaths = [];
+
 	// the columns of the lookup side of the join whose result selector is being translated, which an alias cannot rename to
 	private HashSet<string>? _lookupColumns;
 
@@ -172,7 +177,9 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	{
 		// only the last projection's members reach the result row
 		_context.SourceMembers.Clear();
+		_documentPathsBefore = [.. _context.MembersHoldingTheDocument];
 		_context.MembersHoldingTheDocument.Clear();
+		_carriedDocumentPaths.Clear();
 		_projections.Clear();
 		_documentMembers.Clear();
 		_activeRenames = [];
@@ -282,7 +289,8 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	/// <summary>
 	/// A member that takes the document by a <c>RENAME</c> of <c>_source</c>, or as <c>_source</c> itself, holds it in a column
 	/// of its own, while the members inside the document have none: the operators after the projection are told which
-	/// members these are, by their paths, so that they do not read inside them.
+	/// members these are, by their paths, so that they do not read inside them. So are those inside an object the
+	/// projection keeps whole from the rows before it.
 	/// </summary>
 	private void RecordMembersHoldingTheDocument()
 	{
@@ -290,6 +298,27 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 		{
 			if (!_context.SourceMembers.Exists(source => source.Column == member.ResultField))
 				_context.MembersHoldingTheDocument.Add(new DocumentPath(member.Path));
+		}
+
+		_context.MembersHoldingTheDocument.AddRange(_carriedDocumentPaths);
+	}
+
+	/// <summary>
+	/// An object kept whole from the rows before, as <c>x.Hit</c> in <c>new { x.Hit }</c>, keeps the members inside it that
+	/// hold the whole document: their paths continue from the member that keeps it, or from the row when the object is it.
+	/// </summary>
+	private void CarryMembersHoldingTheDocument(MemberExpression kept, ICustomAttributeProvider? target)
+	{
+		if (DocumentPath.ChainOf(kept) is not { } chain)
+			return;
+
+		foreach (var path in _documentPathsBefore)
+		{
+			if (path.Members.Count > chain.Count && path.StartsWith(chain))
+			{
+				ICustomAttributeProvider[] keptAt = target is null ? [.. _parents] : [.. _parents, target];
+				_carriedDocumentPaths.Add(new DocumentPath([.. keptAt, .. path.Members.Skip(chain.Count)]));
+			}
 		}
 	}
 
@@ -404,7 +433,10 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 
 		var fieldName = node.ResolveFieldName(_context.Metadata);
 		if (ExpressionTranslationHelpers.IsObjectSelectionType(node.Type))
+		{
 			fieldName = $"{fieldName}.*";
+			CarryMembersHoldingTheDocument(node, target: null);
+		}
 
 		_projections.Add(new ProjectionEntry(ProjectionKind.Keep, fieldName, fieldName, null));
 
@@ -536,6 +568,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 
 					var wildcardField = $"{sourceField}.*";
 					_projections.Add(new ProjectionEntry(ProjectionKind.Keep, wildcardField, wildcardField, null));
+					CarryMembersHoldingTheDocument(memberExpr, target);
 					return;
 				}
 
