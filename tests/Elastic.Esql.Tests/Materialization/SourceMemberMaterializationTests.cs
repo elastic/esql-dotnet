@@ -393,6 +393,17 @@ public class SourceMemberMaterializationTests
 	}
 
 	[Test]
+	public void Query_ADictionaryAsTheRow_ShapesItsValues()
+	{
+		var row = Rows<Dictionary<string, List<SourcedLine>>>(Document("""{"sale":{"sku":"b","qty":2}}"""))
+			.From("orders", MetadataField.Source)
+			.AsDocuments()
+			.ToList()[0];
+
+		_ = Skus(row["sale"]).Should().Be("bx2");
+	}
+
+	[Test]
 	public void Query_ABinaryMember_IsReadAsTheSerializerReadsIt()
 	{
 		// a byte array is a base64 string to the serializer, not a list to wrap a single value into

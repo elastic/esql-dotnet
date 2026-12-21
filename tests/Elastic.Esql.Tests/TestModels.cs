@@ -52,6 +52,7 @@ namespace Elastic.Esql.Tests;
 [JsonSerializable(typeof(SourcedOrderDto))]
 [JsonSerializable(typeof(SourcedDocumentDto))]
 [JsonSerializable(typeof(SourcedGroupedOrder))]
+[JsonSerializable(typeof(Dictionary<string, List<SourcedLine>>))]
 [JsonSerializable(typeof(SimpleDocument))]
 [JsonSerializable(typeof(MetricDocument))]
 [JsonSerializable(typeof(EventDocument))]

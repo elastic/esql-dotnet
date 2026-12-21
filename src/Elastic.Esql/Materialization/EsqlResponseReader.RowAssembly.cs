@@ -386,8 +386,13 @@ internal sealed partial class EsqlResponseReader
 		if (reader.TokenType != JsonTokenType.StartObject)
 			return reader.TrySkip();
 
+		// the document as the row: its properties are the row's, or its entries where the row is a dictionary
 		if (plan.IsWholeRow)
-			return TryWriteShapedProperties(ref reader, source, plan.Row, plan, row, ref needsComma);
+		{
+			return plan.Row is { Kind: JsonTypeInfoKind.Dictionary } dictionary
+				? TryWriteShapedEntries(ref reader, source, dictionary, plan, row, ref needsComma)
+				: TryWriteShapedProperties(ref reader, source, plan.Row, plan, row, ref needsComma);
+		}
 
 		if (plan.DocumentMembers.Count == 0)
 			return TryWriteSourceLevel(ref reader, source, plan.Members, plan, row, ref needsComma);
@@ -616,19 +621,37 @@ internal sealed partial class EsqlResponseReader
 		if (reader.TokenType != JsonTokenType.StartObject)
 			return TryCopyCurrentValue(ref reader, source, row);
 
-		var value = plan.ElementOf(contract);
 		row.Write((byte)'{');
-		var first = true;
+		var needsComma = false;
+		if (!TryWriteShapedEntries(ref reader, source, contract, plan, row, ref needsComma))
+			return false;
+		row.Write((byte)'}');
+		return true;
+	}
+
+	/// <summary>
+	/// Writes the entries of the object the reader is positioned on, without its braces, for a dictionary contract: each
+	/// key as the document writes it, and each value shaped by the dictionary's value type.
+	/// </summary>
+	private static bool TryWriteShapedEntries(
+		ref Utf8JsonReader reader,
+		in ReadOnlySequence<byte> source,
+		JsonTypeInfo contract,
+		SourceReadPlan plan,
+		PooledBufferWriter row,
+		ref bool needsComma)
+	{
+		var value = plan.ElementOf(contract);
 		while (true)
 		{
 			if (!reader.Read())
 				return false;
 			if (reader.TokenType == JsonTokenType.EndObject)
-				break;
+				return true;
 
-			if (!first)
+			if (needsComma)
 				row.Write((byte)',');
-			first = false;
+			needsComma = true;
 
 			// the key as the document writes it, escapes included
 			row.Write((byte)'"');
@@ -641,9 +664,6 @@ internal sealed partial class EsqlResponseReader
 			if (!reader.Read() || !TryWriteShapedValue(ref reader, source, value, plan, row))
 				return false;
 		}
-
-		row.Write((byte)'}');
-		return true;
 	}
 
 	/// <summary>
