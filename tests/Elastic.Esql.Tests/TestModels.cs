@@ -53,6 +53,8 @@ namespace Elastic.Esql.Tests;
 [JsonSerializable(typeof(SourcedDocumentDto))]
 [JsonSerializable(typeof(SourcedHitDto))]
 [JsonSerializable(typeof(ConvertibleQuantity))]
+[JsonSerializable(typeof(WeightedOrder))]
+[JsonSerializable(typeof(ConvertibleUnit))]
 [JsonSerializable(typeof(SourcedGroupedOrder))]
 [JsonSerializable(typeof(Dictionary<string, List<SourcedLine>>))]
 [JsonSerializable(typeof(SimpleDocument))]
@@ -1218,6 +1220,24 @@ public class ConvertibleQuantity
 	public int Quantity { get; set; }
 
 	public static explicit operator int(ConvertibleQuantity quantity) => quantity.Quantity + 1;
+
+	public static explicit operator double(ConvertibleQuantity quantity) => quantity.Quantity + 1.5;
+
+	public static explicit operator SourcedLine(ConvertibleQuantity quantity) => new() { Qty = quantity.Quantity + 7 };
+}
+
+/// <summary>A row that is a struct, with a conversion of its own.</summary>
+public readonly record struct ConvertibleUnit(int Quantity)
+{
+	public static explicit operator double(ConvertibleUnit unit) => unit.Quantity + 1.5;
+}
+
+/// <summary>An order with a value held as a JSON node, which the framework's operators convert to a number.</summary>
+public class WeightedOrder
+{
+	public double Total { get; set; }
+
+	public JsonNode? Weight { get; set; }
 }
 
 /// <summary>An object nested in a projection, holding the whole document in a member.</summary>

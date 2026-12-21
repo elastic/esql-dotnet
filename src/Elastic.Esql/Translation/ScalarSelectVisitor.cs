@@ -370,12 +370,21 @@ internal sealed class ScalarSelectVisitor : ExpressionVisitor
 		protected override Expression VisitUnary(UnaryExpression node)
 		{
 			if (Found is null && node.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked
-				&& ChangesTheValue(node.Operand.Type, node.Type))
+				&& (ConvertsTheRowThroughAnOperator(node) || ChangesTheValue(node.Operand.Type, node.Type)))
 				Found = node;
 
 			return base.VisitUnary(node);
 		}
 	}
+
+	// An operator applied to the row itself, when the row is an object, a class or a struct alike, computes a value from
+	// its members that no column holds, whatever type it returns, as (double)order or (Summary)order. Applied to the value
+	// of a column, as a BigInteger read as a double, or an array the vector functions take as a DenseVector, or to a row
+	// that is a single value, as a double read as a decimal, it converts that value, as before.
+	private static bool ConvertsTheRowThroughAnOperator(UnaryExpression convert) =>
+		convert.Method is not null
+		&& convert.Operand.UnwrapConvertExpressions() is ParameterExpression row
+		&& !TypeHelper.IsSingleValueType(row.Type);
 
 	// A conversion to an integral type from one that is not integral, or from an integral type it cannot hold every
 	// value of. A conversion to a floating or decimal type, to an enum, or to the nullable form keeps the value.

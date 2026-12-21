@@ -88,6 +88,72 @@ public class ChainedSelectTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_TheRowConvertedToDoubleByAnOperator_ThrowsNotSupported()
+	{
+		// a conversion to double keeps a number's value, but this one adds 1.5: the column holds 300 for 301.5
+		var act = () => CreateQuery<ConvertibleQuantity>()
+			.From("amounts")
+			.Keep("quantity")
+			.Select(q => (double)q)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts ConvertibleQuantity to Double can change the value*");
+	}
+
+	[Test]
+	public void Select_AStructRowConvertedByAnOperator_ThrowsNotSupported()
+	{
+		var act = () => CreateQuery<ConvertibleUnit>()
+			.From("units")
+			.Keep("quantity")
+			.Select(u => (double)u)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts ConvertibleUnit to Double can change the value*");
+	}
+
+	[Test]
+	public void Select_TheRowConvertedToAnotherTypeByAnOperator_ThrowsNotSupported()
+	{
+		var act = () => CreateQuery<ConvertibleQuantity>()
+			.From("amounts")
+			.Keep("quantity")
+			.Select(q => (SourcedLine)q)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts ConvertibleQuantity to SourcedLine can change the value*");
+	}
+
+	[Test]
+	public void Select_AVectorFunctionOverAnArrayField_KeepsTheConversionOfTheLibrary()
+	{
+		// the array field becomes a DenseVector through an operator of the library itself, which the function expects
+		var queryVector = new float[] { 1f, 0f };
+
+		var esql = CreateQuery<BookDocument>()
+			.From("books")
+			.Select(b => new { Similarity = EsqlFunctions.VDotProduct(b.TitleVec, queryVector) })
+			.ToString();
+
+		_ = esql.Should().Contain("V_DOT_PRODUCT(titleVec, [1.0, 0.0])");
+	}
+
+	[Test]
+	public void Select_TheValueOfAColumnConvertedByAnOperator_ReadsTheColumn()
+	{
+		// the operator converts the value of a column, not the row: the column holds it as it is
+		var esql = CreateQuery<WeightedOrder>()
+			.From("orders")
+			.Select(o => new { Scaled = o.Total * (double)o.Weight! })
+			.ToString();
+
+		_ = esql.Should().Contain("EVAL scaled = (total * weight)");
+	}
+
+	[Test]
 	public void Select_ASumConvertedToAnInteger_ThrowsNotSupported()
 	{
 		var act = () => CreateQuery<LogEntry>()
