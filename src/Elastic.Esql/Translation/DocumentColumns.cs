@@ -70,11 +70,27 @@ internal static class DocumentColumns
 		}
 	}
 
-	// A raw fragment is read only when it is one of the commands that move or keep columns by name; any other changes the
-	// answer to unknown, save those that leave the columns as they are.
+	// A raw fragment is read command by command, split at its pipes, and only when nothing in it can hide a pipe or a
+	// comma, as quotes, backticks or comments can: then the answer is unknown.
 	private static bool ApplyRaw(string fragment, HashSet<string> columns)
 	{
-		var text = fragment.Trim();
+		if (fragment.IndexOfAny(['"', '`', '\'']) >= 0 || fragment.Contains("/*") || fragment.Contains("//"))
+			return false;
+
+		foreach (var command in fragment.Split('|'))
+		{
+			if (!ApplyRawCommand(command, columns))
+				return false;
+		}
+
+		return true;
+	}
+
+	// A raw command is read only when it is one of those that move or keep columns by name; any other changes the
+	// answer to unknown, save those that leave the columns as they are.
+	private static bool ApplyRawCommand(string command, HashSet<string> columns)
+	{
+		var text = command.Trim();
 		var space = text.IndexOf(' ');
 		var verb = (space < 0 ? text : text[..space]).ToUpperInvariant();
 		var rest = space < 0 ? string.Empty : text[(space + 1)..];

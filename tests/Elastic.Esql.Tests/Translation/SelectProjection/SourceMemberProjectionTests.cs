@@ -1051,6 +1051,45 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Fork_ARawBranchOfSeveralCommands_IsReadCommandByCommand()
+	{
+		// RawEsql splits its commands at line ends only: the fragment holds both, which are read one by one
+		var esql = CreateQuery<SourcedDocumentDto>()
+			.From("orders", MetadataField.Source)
+			.Fork(
+				b => b.RawEsql("RENAME _source AS order | KEEP order"),
+				b => b.Select(d => new SourcedDocumentDto { Order = EsqlMetadata.SourceAs<SourcedOrder>() }))
+			.ToString();
+
+		_ = esql.Should().Contain("| FORK (RENAME _source AS order | KEEP order) (RENAME _source AS order | KEEP order)");
+	}
+
+	[Test]
+	public void Fork_ARawBranchThatDropsTheDocumentAfterAWhere_ThrowsNotSupported()
+	{
+		var query = CreateQuery<ForkedOrder>()
+			.From("orders", MetadataField.Source)
+			.Fork(b => b.RawEsql("WHERE total > 0 | DROP _source"), b => b.Where(o => o.Total > 0));
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("The branches of this FORK hold the document in different columns (fork1: none; fork2: _source)*");
+	}
+
+	[Test]
+	public void Fork_ARawBranchWithAComment_IsNotJudged()
+	{
+		// a comment, a quote or a backtick can hide a comma or a pipe: the fragment is not read, and nothing is refused
+		var esql = CreateQuery<ForkedOrder>()
+			.From("orders", MetadataField.Source)
+			.Fork(b => b.RawEsql("KEEP total, _source /* document */"), b => b.RawEsql("KEEP total, _source"))
+			.ToString();
+
+		_ = esql.Should().Contain("| FORK (KEEP total, _source /* document */) (KEEP total, _source)");
+	}
+
+	[Test]
 	public void Fork_AfterAProjectionThatRenamedTheDocument_ChecksTheBranches()
 	{
 		// order holds the document before the FORK: one branch keeps it, the other leaves it out
