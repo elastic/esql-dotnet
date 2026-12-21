@@ -571,6 +571,28 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void LookupJoin_AMemberFromTheDocumentNamedLikeALookupColumn_CopiesNoColumn()
+	{
+		// the outer lines are read from _source, which the join leaves as it is: an EVAL copy of lines would name no column
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source)
+			.LookupJoin<SourcedOrder, SourcedOrder, double, object>(
+				"orders_lookup",
+				outer => outer.Total,
+				inner => inner.Total,
+				(outer, inner) => new { inner!.Reference, Lines = EsqlMetadata.SourceAs(outer.Lines) }
+			)
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | LOOKUP JOIN orders_lookup ON total
+            | KEEP reference, _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
 	public void AsDocuments_AfterAJoinThatProjects_ThrowsNotSupported()
 	{
 		var query = CreateQuery<LogEntry>()

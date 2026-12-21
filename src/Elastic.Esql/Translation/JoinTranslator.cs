@@ -220,5 +220,9 @@ internal sealed class JoinTranslator(EsqlTranslationContext context, ProjectionC
 
 			return base.VisitMember(node);
 		}
+
+		// EsqlMetadata.SourceAs(o.Member) reads the member from _source, which the join leaves as it is: no column to keep
+		protected override Expression VisitMethodCall(MethodCallExpression node) =>
+			node.SourceAsMember() is not null ? node : base.VisitMethodCall(node);
 	}
 }
