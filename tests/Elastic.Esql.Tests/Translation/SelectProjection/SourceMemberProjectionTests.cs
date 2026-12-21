@@ -249,6 +249,38 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Fork_ABranchTakingTheDocumentIntoTwoMembers_ThrowsNotSupported()
+	{
+		// both members are read from the _source column, which the FORK hands on without them: they would come back empty
+		var query = CreateQuery<SourcedDocumentDto>()
+			.From("orders", MetadataField.Source)
+			.Fork(
+				b => b.Where(o => o.Reference == "a").Select(o => new SourcedDocumentDto { Order = EsqlMetadata.SourceAs<SourcedOrder>(), Document = EsqlMetadata.Source }),
+				b => b.Where(o => o.Reference == "b"));
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("A FORK branch cannot read *from the _source column*");
+	}
+
+	[Test]
+	public void Fork_ABranchTakingTheDocumentIntoOneMember_RenamesSource()
+	{
+		var esql = CreateQuery<SourcedDocumentDto>()
+			.From("orders", MetadataField.Source)
+			.Fork(
+				b => b.Where(o => o.Reference == "a").Select(o => new SourcedDocumentDto { Reference = o.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() }),
+				b => b.Where(o => o.Reference == "b").Select(o => new SourcedDocumentDto { Reference = o.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() }))
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | FORK (WHERE reference == "a" | RENAME _source AS order | KEEP reference, order) (WHERE reference == "b" | RENAME _source AS order | KEEP reference, order)
+            """.NativeLineEndings());
+	}
+
+	[Test]
 	public void Select_AMemberFromTheDocumentIntoANestedObject_ThrowsNotSupported()
 	{
 		var query = CreateQuery<SourcedOrder>()

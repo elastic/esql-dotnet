@@ -50,6 +50,18 @@ internal static class ForkBranchVisitor
 
 		var query = visitor.Translate(rewrittenBody);
 
+		// the FORK hands on the rows of its branches, not the members a branch's projection reads from the _source
+		// column: those would come back empty
+		if (query.SourceMembers.Count > 0)
+		{
+			var members = string.Join(", ", query.SourceMembers.Select(member => member.Name));
+			throw new NotSupportedException(
+				$"A FORK branch cannot read {members} from the _source column, as its projection does where a member that takes "
+				+ "the document cannot be a RENAME of _source: the FORK hands on its rows without the members that column fills. "
+				+ "Take the document into a single member in the branch, or read it after the FORK, with "
+				+ $"{nameof(MetadataField)}.{nameof(MetadataField.Source)} requested on From.");
+		}
+
 		// Format each command individually so the FORK formatter can join them with " | ".
 		var fragments = new List<string>();
 		var formatter = new EsqlFormatter();
