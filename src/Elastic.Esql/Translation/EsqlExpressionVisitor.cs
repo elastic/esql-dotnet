@@ -4,7 +4,6 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
-using System.Reflection;
 
 using Elastic.Esql.Core;
 using Elastic.Esql.Extensions;
@@ -473,10 +472,10 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 	/// <summary>
 	/// Finds a member read inside a document that a member of the row holds whole, in a lambda or in the lambdas nested in
 	/// it, such as the selector of an aggregate; with <c>wholeMember</c>, a use of that member itself as well. The members
-	/// are matched as the projection names them, not by their column, which a member of a value, such as the length of a
-	/// string, does not have.
+	/// are matched by their path as the projection names them, not by their column, which a member of a value, such as the
+	/// length of a string, does not have.
 	/// </summary>
-	private sealed class DocumentMemberUseFinder(List<ICustomAttributeProvider> membersHoldingTheDocument, bool wholeMember) : ExpressionVisitor
+	private sealed class DocumentMemberUseFinder(List<DocumentPath> membersHoldingTheDocument, bool wholeMember) : ExpressionVisitor
 	{
 		private MemberExpression? _found;
 
@@ -510,25 +509,7 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 		}
 
 		private bool HoldsTheDocument(MemberExpression member) =>
-			RowOf(member) is not null && membersHoldingTheDocument.Exists(target => IsTheMember(target, member.Member));
-
-		// a member the projection fills: the property or field it names, or the constructor parameter it is given through
-		private static bool IsTheMember(ICustomAttributeProvider target, MemberInfo member) =>
-			target switch
-			{
-				MemberInfo named => named.DeclaringType == member.DeclaringType && named.Name == member.Name,
-				ParameterInfo parameter => parameter.Member.DeclaringType == member.DeclaringType
-					&& string.Equals(parameter.Name, member.Name, StringComparison.OrdinalIgnoreCase),
-				_ => false
-			};
-
-		private static ParameterExpression? RowOf(MemberExpression member) =>
-			member.Expression?.UnwrapConvertExpressions() switch
-			{
-				ParameterExpression row => row,
-				MemberExpression parent => RowOf(parent),
-				_ => null
-			};
+			DocumentPath.ChainOf(member) is { } chain && membersHoldingTheDocument.Exists(path => path.Is(chain));
 	}
 
 	/// <summary>

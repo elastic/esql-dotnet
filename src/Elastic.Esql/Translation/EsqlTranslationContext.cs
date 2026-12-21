@@ -67,11 +67,11 @@ internal sealed class EsqlTranslationContext
 	public List<SourceMember> SourceMembers { get; } = [];
 
 	/// <summary>
-	/// The members the last projection fills with the whole document by a <c>RENAME</c> of <c>_source</c>, each as the
-	/// projection names it: a property, a field, or the constructor parameter it is given through. ES|QL gives the members
-	/// inside a <c>_source</c> no column, so an operator after the projection cannot read them.
+	/// The members the last projection fills with the whole document by a <c>RENAME</c> of <c>_source</c>, or keeps from
+	/// the rows before it inside an object, each by its path from the row. ES|QL gives the members inside a <c>_source</c>
+	/// no column, so an operator after the projection cannot read them.
 	/// </summary>
-	public List<ICustomAttributeProvider> MembersHoldingTheDocument { get; } = [];
+	public List<DocumentPath> MembersHoldingTheDocument { get; } = [];
 
 	/// <summary>
 	/// True once the query reads <c>_source</c>: an interceptor that adds or replaces the <c>FROM</c> after

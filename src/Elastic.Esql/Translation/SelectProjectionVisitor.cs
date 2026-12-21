@@ -24,8 +24,8 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 
 	private ParameterExpression? _outerParameter;
 
-	// how deep the member being classified sits inside nested object initializers of the result
-	private int _nestedDepth;
+	// the members of the result whose nested object initializers the member being classified sits in, the outermost first
+	private readonly List<ICustomAttributeProvider> _parents = [];
 	private Dictionary<string, string>? _outerFieldRemappings;
 
 	private const string SourceColumn = "_source";
@@ -41,7 +41,10 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 
 	private sealed record ProjectionEntry(ProjectionKind Kind, string ResultField, string? SourceField, Expression? SourceExpression);
 
-	private sealed record DocumentMember(ICustomAttributeProvider Target, string? TargetName, string ResultField, bool IsNested);
+	private sealed record DocumentMember(ICustomAttributeProvider Target, string? TargetName, string ResultField, IReadOnlyList<ICustomAttributeProvider> Path)
+	{
+		public bool IsNested => Path.Count > 1;
+	}
 
 	/// <summary>
 	/// Result of projection translation.
@@ -279,14 +282,14 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	/// <summary>
 	/// A member that takes the document by a <c>RENAME</c> of <c>_source</c>, or as <c>_source</c> itself, holds it in a column
 	/// of its own, while the members inside the document have none: the operators after the projection are told which
-	/// members these are, so that they do not read inside them.
+	/// members these are, by their paths, so that they do not read inside them.
 	/// </summary>
 	private void RecordMembersHoldingTheDocument()
 	{
 		foreach (var member in _documentMembers)
 		{
 			if (!_context.SourceMembers.Exists(source => source.Column == member.ResultField))
-				_context.MembersHoldingTheDocument.Add(member.Target);
+				_context.MembersHoldingTheDocument.Add(new DocumentPath(member.Path));
 		}
 	}
 
@@ -432,7 +435,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 					+ "the materialized row. Declare it nullable, without an initializer.");
 			}
 
-			if (TryClassifyNestedProjection(resultField, guardedBranch))
+			if (TryClassifyNestedProjection(resultField, guardedBranch, target))
 				return;
 		}
 
@@ -443,7 +446,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 			return;
 		}
 
-		if (TryClassifyNestedProjection(resultField, sourceExpression))
+		if (TryClassifyNestedProjection(resultField, sourceExpression, target))
 			return;
 
 		// EsqlMetadata.X used as a projection source -> rename _x AS resultField (or keep when name matches).
@@ -455,7 +458,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 				? new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null)
 				: new ProjectionEntry(ProjectionKind.Rename, resultField, metaName, null));
 			if (metaMember.Name == nameof(EsqlMetadata.Source))
-				_documentMembers.Add(new DocumentMember(target, targetName, resultField, IsNested: _nestedDepth > 0));
+				_documentMembers.Add(new DocumentMember(target, targetName, resultField, Path: [.. _parents, target]));
 			return;
 		}
 
@@ -473,7 +476,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 
 			// the leaf of _source fills members of the row itself: a member of a nested object in the result
 			// would be written under its dotted column name, which no member of the row reads
-			if (_nestedDepth > 0)
+			if (_parents.Count > 0)
 			{
 				throw new NotSupportedException(
 					$"{sourceAs} fills a member of the result row itself, not of an object nested in it, as {targetName} is. "
@@ -506,7 +509,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 			_projections.Add(metaName == resultField
 				? new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null)
 				: new ProjectionEntry(ProjectionKind.Rename, resultField, metaName, null));
-			_documentMembers.Add(new DocumentMember(target, targetName, resultField, IsNested: _nestedDepth > 0));
+			_documentMembers.Add(new DocumentMember(target, targetName, resultField, Path: [.. _parents, target]));
 			return;
 		}
 
@@ -575,19 +578,19 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 			_ => throw new NotSupportedException($"The member {targetName} of the result row has no JSON name to read it from _source under.")
 		};
 
-	private bool TryClassifyNestedProjection(string resultField, Expression sourceExpression)
+	private bool TryClassifyNestedProjection(string resultField, Expression sourceExpression, ICustomAttributeProvider parent)
 	{
 		if (sourceExpression is not (NewExpression { Members: not null } or MemberInitExpression))
 			return false;
 
-		_nestedDepth++;
+		_parents.Add(parent);
 		try
 		{
 			return TryClassifyNestedMembers(resultField, sourceExpression);
 		}
 		finally
 		{
-			_nestedDepth--;
+			_parents.RemoveAt(_parents.Count - 1);
 		}
 	}
 

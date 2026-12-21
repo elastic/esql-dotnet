@@ -4,7 +4,6 @@
 
 using System.Diagnostics;
 using System.Linq.Expressions;
-using System.Reflection;
 
 using Elastic.Esql.Core;
 using Elastic.Esql.Extensions;
@@ -49,7 +48,7 @@ internal sealed class ForkFuseTranslator(EsqlQueryProvider provider, EsqlTransla
 		var inheritedMetadata = _context.ActiveMetadata;
 
 		// the rows after the FORK are those of its branches: a member that holds the whole document in one of them holds it
-		List<ICustomAttributeProvider> membersHoldingTheDocument = [];
+		List<DocumentPath> membersHoldingTheDocument = [];
 
 		for (var i = 0; i < branchesArray.Length; i++)
 		{

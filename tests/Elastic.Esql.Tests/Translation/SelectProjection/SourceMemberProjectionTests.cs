@@ -881,6 +881,46 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Where_InsideAnotherMemberOfTheSameTypeAsTheOneThatHoldsTheDocument_StaysOnTheColumn()
+	{
+		// Other.Order is built from the columns: only Hit.Order, by its whole path, holds the document
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new
+			{
+				Hit = new SourcedHit { Order = EsqlMetadata.SourceAs<SourcedOrder>() },
+				Other = new SourcedHit { Order = new SourcedOrder { Total = o.Total } }
+			})
+			.Where(x => x.Other.Order!.Total > 1)
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | RENAME _source AS hit.order, total AS other.order.total
+            | KEEP hit.order, other.order.total
+            | WHERE other.order.total > 1.0
+            """.NativeLineEndings());
+	}
+
+	[Test]
+	public void Where_InsideTheDocumentTakenIntoAMemberOfANestedObject_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new
+			{
+				Hit = new SourcedHit { Order = EsqlMetadata.SourceAs<SourcedOrder>() },
+				Other = new SourcedHit { Order = new SourcedOrder { Total = o.Total } }
+			})
+			.Where(x => x.Hit.Order!.Total > 1);
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("'Where' cannot use x.Hit.Order.Total*");
+	}
+
+	[Test]
 	public void Where_InsideTheDocumentAfterAnIdentitySelect_ThrowsNotSupported()
 	{
 		var query = CreateQuery<SourcedOrder>()
