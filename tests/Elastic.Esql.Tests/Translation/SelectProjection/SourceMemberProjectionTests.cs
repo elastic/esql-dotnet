@@ -1080,13 +1080,60 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	[Test]
 	public void Fork_ARawBranchWithAComment_IsNotJudged()
 	{
-		// a comment, a quote or a backtick can hide a comma or a pipe: the fragment is not read, and nothing is refused
+		// a comment, a quote or a backtick can hide a comma or a pipe: the fragment is not read, and its branch is left out
 		var esql = CreateQuery<ForkedOrder>()
 			.From("orders", MetadataField.Source)
 			.Fork(b => b.RawEsql("KEEP total, _source /* document */"), b => b.RawEsql("KEEP total, _source"))
 			.ToString();
 
 		_ = esql.Should().Contain("| FORK (KEEP total, _source /* document */) (KEEP total, _source)");
+	}
+
+	[Test]
+	public void Fork_ABranchThatCannotBeReadBesideTwoThatDiffer_ThrowsNotSupported()
+	{
+		// the quotes leave the third branch unread: the first two are compared still, and they differ
+		var query = CreateQuery<ForkedOrder>()
+			.From("orders", MetadataField.Source)
+			.Fork(
+				b => b.Keep(o => o.Total, o => o.Reference),
+				b => b.Take(1),
+				b => b.RawEsql("WHERE reference == \"a\""));
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("The branches of this FORK hold the document in different columns (fork1: none; fork2: _source)*");
+	}
+
+	[Test]
+	public void Fork_ABranchThatCannotBeReadFirst_ComparesTheOthers()
+	{
+		var query = CreateQuery<ForkedOrder>()
+			.From("orders", MetadataField.Source)
+			.Fork(
+				b => b.RawEsql("WHERE total > 0 /* positive */"),
+				b => b.Keep(o => o.Total, o => o.Reference),
+				b => b.Take(1));
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("The branches of this FORK hold the document in different columns (fork2: none; fork3: _source)*");
+	}
+
+	[Test]
+	public void Fork_ABranchThatCannotBeReadBesideTwoThatAgree_KeepsTheBranches()
+	{
+		var esql = CreateQuery<ForkedOrder>()
+			.From("orders", MetadataField.Source)
+			.Fork(
+				b => b.Take(1),
+				b => b.Where(o => o.Total > 0),
+				b => b.RawEsql("KEEP total, `_source`"))
+			.ToString();
+
+		_ = esql.Should().Contain("| FORK (LIMIT 1) (WHERE total > 0").And.Contain("(KEEP total, `_source`)");
 	}
 
 	[Test]

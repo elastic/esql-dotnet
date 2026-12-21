@@ -86,28 +86,27 @@ internal sealed class ForkFuseTranslator(EsqlQueryProvider provider, EsqlTransla
 	/// <summary>
 	/// The FORK fills a column that one branch lacks with null, which Elasticsearch cannot do for a <c>_source</c>: the
 	/// columns that hold the document, <c>_source</c> itself or those it is renamed to, have to be the same at the end of
-	/// every branch. They are followed through the commands, from the pipeline before the FORK; when a command cannot be
-	/// read, as a raw fragment of another kind, nothing is refused.
+	/// every branch. They are followed through the commands, from the pipeline before the FORK. A branch with a command
+	/// that cannot be read, as a raw fragment of another kind, is left out, and the others are compared without it; when
+	/// the pipeline before the FORK cannot be read, nothing is refused.
 	/// </summary>
 	private static void ThrowIfTheBranchesHoldTheDocumentInDifferentColumns(HashSet<string>? before, List<List<QueryCommand>> branches)
 	{
 		if (before is null)
 			return;
 
-		var columns = new List<HashSet<string>>(branches.Count);
-		foreach (var commands in branches)
+		var known = new List<(int Number, HashSet<string> Held)>(branches.Count);
+		for (var i = 0; i < branches.Count; i++)
 		{
-			if (DocumentColumns.After(commands, before) is not { } held)
-				return;
-
-			columns.Add(held);
+			if (DocumentColumns.After(branches[i], before) is { } held)
+				known.Add((i + 1, held));
 		}
 
-		if (columns.TrueForAll(held => held.SetEquals(columns[0])))
+		if (known.TrueForAll(branch => branch.Held.SetEquals(known[0].Held)))
 			return;
 
-		var described = columns.Select((held, i) =>
-			$"fork{i + 1}: {(held.Count == 0 ? "none" : string.Join(", ", held.OrderBy(column => column, StringComparer.Ordinal)))}");
+		var described = known.Select(branch =>
+			$"fork{branch.Number}: {(branch.Held.Count == 0 ? "none" : string.Join(", ", branch.Held.OrderBy(column => column, StringComparer.Ordinal)))}");
 		throw new NotSupportedException(
 			$"The branches of this FORK hold the document in different columns ({string.Join("; ", described)}): "
 			+ "Elasticsearch fills a column that a branch lacks with null, which it cannot do for a _source. Take the document "
