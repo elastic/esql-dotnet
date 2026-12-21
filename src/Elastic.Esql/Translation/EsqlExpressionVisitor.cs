@@ -4,6 +4,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
+using System.Reflection;
 
 using Elastic.Esql.Core;
 using Elastic.Esql.Extensions;
@@ -343,7 +344,7 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 		if (!isQueryOperator)
 			return;
 
-		ThrowIfReadingInsideADocument(node);
+		ThrowIfUsingAMemberThatHoldsTheDocument(node);
 
 		if (Context.SourceMembers.Count == 0)
 			return;
@@ -428,63 +429,98 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 		}
 	}
 
+	// The operators whose selectors build the rows after them: there a member that holds the whole document would be
+	// read as an object of columns, as document.*, which a _source is not.
+	private static readonly HashSet<string> Projections =
+	[
+		nameof(Queryable.Select),
+		nameof(Queryable.SelectMany),
+		nameof(Queryable.Join),
+		nameof(Queryable.GroupJoin),
+		nameof(EsqlQueryableExtensions.LookupJoin),
+		nameof(EsqlQueryableExtensions.LeftJoin)
+	];
+
 	/// <summary>
 	/// After a projection that takes the whole document into a member by a <c>RENAME</c> of <c>_source</c>, the member's
 	/// column holds the document, and the members inside it have none: ES|QL reads no member of a <c>_source</c>. An
-	/// operator that reads one, as in <c>Where(x =&gt; x.Document.Total &gt; 0)</c>, is refused rather than sent.
+	/// operator that reads one, as in <c>Where(x =&gt; x.Document.Total &gt; 0)</c>, is refused rather than sent, and so is
+	/// a later Select or join that uses the member at all, which would read it as an object of columns.
 	/// </summary>
-	private void ThrowIfReadingInsideADocument(MethodCallExpression node)
+	private void ThrowIfUsingAMemberThatHoldsTheDocument(MethodCallExpression node)
 	{
-		if (Context.DocumentRowType is not { } rowType || Context.DocumentColumns.Count == 0)
+		if (Context.MembersHoldingTheDocument.Count == 0)
 			return;
 
-		var finder = new DocumentMemberUseFinder(rowType, Context.DocumentColumns, Context);
+		var methodName = node.Method.Name;
+		var finder = new DocumentMemberUseFinder(Context.MembersHoldingTheDocument, wholeMember: Projections.Contains(methodName));
 		foreach (var argument in node.Arguments.Skip(1))
 		{
-			if (argument is not UnaryExpression { Operand: LambdaExpression lambda } || finder.Find(lambda.Body) is not { } read)
+			if (argument is not UnaryExpression { Operand: LambdaExpression lambda } || finder.Find(lambda.Body) is not { } use)
 				continue;
 
-			var methodName = node.Method.Name;
-			throw new NotSupportedException(
-				$"'{methodName}' cannot use {read}: the projection before it takes the whole document into {read.Expression}, "
-				+ "whose members have no column of their own. "
-				+ (methodName == nameof(Queryable.Select)
-					? "Project what is needed in that projection."
-					: $"Apply '{methodName}' before that projection."));
+			var advice = methodName == nameof(Queryable.Select)
+				? "Project what is needed in that projection."
+				: $"Apply '{methodName}' before that projection.";
+			throw new NotSupportedException(finder.FoundTheMember
+				? $"'{methodName}' cannot use {use}, into which the projection before it takes the whole document: a later "
+					+ $"projection would read it as an object of columns, which a _source is not. {advice}"
+				: $"'{methodName}' cannot use {use}: the projection before it takes the whole document into {use.Expression}, "
+					+ $"whose members have no column of their own. {advice}");
 		}
 	}
 
 	/// <summary>
 	/// Finds a member read inside a document that a member of the row holds whole, in a lambda or in the lambdas nested in
-	/// it, such as the selector of an aggregate.
+	/// it, such as the selector of an aggregate; with <c>wholeMember</c>, a use of that member itself as well. The members
+	/// are matched as the projection names them, not by their column, which a member of a value, such as the length of a
+	/// string, does not have.
 	/// </summary>
-	private sealed class DocumentMemberUseFinder(
-		Type rowType,
-		HashSet<string> documentColumns,
-		EsqlTranslationContext context) : ExpressionVisitor
+	private sealed class DocumentMemberUseFinder(List<ICustomAttributeProvider> membersHoldingTheDocument, bool wholeMember) : ExpressionVisitor
 	{
 		private MemberExpression? _found;
+
+		/// <summary>True when what was found is a member that holds the document, not a member read inside one.</summary>
+		public bool FoundTheMember { get; private set; }
 
 		public MemberExpression? Find(Expression body)
 		{
 			_found = null;
+			FoundTheMember = false;
 			_ = Visit(body);
 			return _found;
 		}
 
 		protected override Expression VisitMember(MemberExpression node)
 		{
-			if (_found is null
-				&& node.Expression?.UnwrapConvertExpressions() is MemberExpression holder
-				&& RowOf(holder)?.Type == rowType
-				&& documentColumns.Contains(holder.ResolveFieldName(context.Metadata)))
+			if (_found is null && node.Expression?.UnwrapConvertExpressions() is MemberExpression holder && HoldsTheDocument(holder))
 			{
 				_found = node;
 				return node;
 			}
 
+			if (_found is null && wholeMember && HoldsTheDocument(node))
+			{
+				_found = node;
+				FoundTheMember = true;
+				return node;
+			}
+
 			return base.VisitMember(node);
 		}
+
+		private bool HoldsTheDocument(MemberExpression member) =>
+			RowOf(member) is not null && membersHoldingTheDocument.Exists(target => IsTheMember(target, member.Member));
+
+		// a member the projection fills: the property or field it names, or the constructor parameter it is given through
+		private static bool IsTheMember(ICustomAttributeProvider target, MemberInfo member) =>
+			target switch
+			{
+				MemberInfo named => named.DeclaringType == member.DeclaringType && named.Name == member.Name,
+				ParameterInfo parameter => parameter.Member.DeclaringType == member.DeclaringType
+					&& string.Equals(parameter.Name, member.Name, StringComparison.OrdinalIgnoreCase),
+				_ => false
+			};
 
 		private static ParameterExpression? RowOf(MemberExpression member) =>
 			member.Expression?.UnwrapConvertExpressions() switch

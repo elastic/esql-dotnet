@@ -4,6 +4,7 @@
 
 using System.Diagnostics;
 using System.Linq.Expressions;
+using System.Reflection;
 
 using Elastic.Esql.Core;
 using Elastic.Esql.Extensions;
@@ -48,8 +49,7 @@ internal sealed class ForkFuseTranslator(EsqlQueryProvider provider, EsqlTransla
 		var inheritedMetadata = _context.ActiveMetadata;
 
 		// the rows after the FORK are those of its branches: a member that holds the whole document in one of them holds it
-		HashSet<string> documentColumns = [];
-		Type? documentRowType = null;
+		List<ICustomAttributeProvider> membersHoldingTheDocument = [];
 
 		for (var i = 0; i < branchesArray.Length; i++)
 		{
@@ -61,14 +61,12 @@ internal sealed class ForkFuseTranslator(EsqlQueryProvider provider, EsqlTransla
 			if (branch.Fragments.Count == 0)
 				throw new NotSupportedException($"Fork branch {i + 1} produced no commands.");
 
-			documentColumns.UnionWith(branchContext.DocumentColumns);
-			documentRowType ??= branchContext.DocumentRowType;
+			membersHoldingTheDocument.AddRange(branchContext.MembersHoldingTheDocument);
 			branches.Add(branch);
 		}
 
-		_context.DocumentColumns.Clear();
-		_context.DocumentColumns.UnionWith(documentColumns);
-		_context.DocumentRowType = documentRowType;
+		_context.MembersHoldingTheDocument.Clear();
+		_context.MembersHoldingTheDocument.AddRange(membersHoldingTheDocument);
 
 		_context.Commands.Add(new ForkCommand(branches));
 		_context.ForkActive = true;

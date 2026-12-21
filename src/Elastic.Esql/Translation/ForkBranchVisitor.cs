@@ -44,8 +44,7 @@ internal static class ForkBranchVisitor
 		// projected there, they are projected in the branch too
 		visitor.Context.HasProjected = parentContext.HasProjected;
 		// and the members that hold the whole document there hold it in the branch
-		visitor.Context.DocumentRowType = parentContext.DocumentRowType;
-		visitor.Context.DocumentColumns.UnionWith(parentContext.DocumentColumns);
+		visitor.Context.MembersHoldingTheDocument.AddRange(parentContext.MembersHoldingTheDocument);
 		visitor.Context.Parent = parentContext;
 		branchContext = visitor.Context;
 

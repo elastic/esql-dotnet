@@ -811,6 +811,76 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_TheDocumentTakenIntoAMemberNamedSource_ThrowsNotSupported()
+	{
+		// read as an object of columns, the member gave KEEP _source.*, which Elasticsearch refuses
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new { _source = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.Take(1)
+			.Select(x => new { x._source });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("'Select' cannot use x._source, into which the projection before it takes the whole document*Project what is needed in that projection.");
+	}
+
+	[Test]
+	public void Select_TheDocumentTakenIntoAMember_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedDocumentDto { Reference = o.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.Where(d => d.Reference == "A")
+			.Select(d => new { d.Reference, d.Order });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("'Select' cannot use d.Order, into which*");
+	}
+
+	[Test]
+	public void LookupJoin_TheDocumentTakenIntoAMember_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedDocumentDto { Reference = o.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.LookupJoin<SourcedDocumentDto, SourcedOrder, string, object>(
+				"orders_lookup",
+				outer => outer.Reference,
+				inner => inner.Reference,
+				(outer, inner) => new { outer.Order, inner!.Total }
+			);
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("'LookupJoin' cannot use outer.Order, into which*");
+	}
+
+	[Test]
+	public void Select_AValueOfAColumnBesideTheDocumentTakenIntoAMember_IsComputed()
+	{
+		// the member that holds the document is matched as the projection names it: Length of a string names no column
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedDocumentDto { Reference = o.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.Take(1)
+			.Select(d => new { Size = d.Reference.Length })
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | RENAME _source AS order
+            | KEEP reference, order
+            | LIMIT 1
+            | EVAL size = LENGTH(reference)
+            | KEEP size
+            """.NativeLineEndings());
+	}
+
+	[Test]
 	public void Where_InsideTheDocumentAfterAnIdentitySelect_ThrowsNotSupported()
 	{
 		var query = CreateQuery<SourcedOrder>()

@@ -57,7 +57,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	/// Translates a Select lambda to projection commands.
 	/// </summary>
 	public ProjectionResult Translate(LambdaExpression lambda) =>
-		TranslateCore(() => ClassifyLambda(lambda), lambda.ReturnType);
+		TranslateCore(() => ClassifyLambda(lambda));
 
 	/// <summary>
 	/// Translates a value computed from the row into the column of <paramref name="member"/>: the projection of a
@@ -73,7 +73,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 			value,
 			target: member,
 			targetName: member.Name
-		), rowType: null);
+		));
 	}
 
 	/// <summary>
@@ -93,7 +93,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 		_lookupColumns = lookupColumns;
 		try
 		{
-			return TranslateCore(() => ClassifyLambda(lambda), lambda.ReturnType);
+			return TranslateCore(() => ClassifyLambda(lambda));
 		}
 		finally
 		{
@@ -165,11 +165,11 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 			? _context.ResolveMetadataMemberOrThrow(nameof(EsqlMetadata.Source))
 			: _context.RequestSourceOrThrow(bindsRowMembers: false);
 
-	private ProjectionResult TranslateCore(Action classifyMembers, Type? rowType)
+	private ProjectionResult TranslateCore(Action classifyMembers)
 	{
 		// only the last projection's members reach the result row
 		_context.SourceMembers.Clear();
-		_context.DocumentColumns.Clear();
+		_context.MembersHoldingTheDocument.Clear();
 		_projections.Clear();
 		_documentMembers.Clear();
 		_activeRenames = [];
@@ -228,7 +228,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 		}
 
 		ReadDocumentMembersFromSource(keepFields, documentAliases);
-		RecordDocumentColumns(rowType);
+		RecordMembersHoldingTheDocument();
 
 		// Pass 3, only when a computed field reads a renamed source: the RENAME has removed that
 		// column by the time the EVAL runs, so the computation must read the alias instead.
@@ -279,15 +279,14 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	/// <summary>
 	/// A member that takes the document by a <c>RENAME</c> of <c>_source</c>, or as <c>_source</c> itself, holds it in a column
 	/// of its own, while the members inside the document have none: the operators after the projection are told which
-	/// columns these are, so that they do not read inside them.
+	/// members these are, so that they do not read inside them.
 	/// </summary>
-	private void RecordDocumentColumns(Type? rowType)
+	private void RecordMembersHoldingTheDocument()
 	{
-		_context.DocumentRowType = rowType;
 		foreach (var member in _documentMembers)
 		{
 			if (!_context.SourceMembers.Exists(source => source.Column == member.ResultField))
-				_ = _context.DocumentColumns.Add(member.ResultField);
+				_context.MembersHoldingTheDocument.Add(member.Target);
 		}
 	}
 
