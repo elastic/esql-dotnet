@@ -321,6 +321,20 @@ public class SourceMemberMaterializationTests
 	}
 
 	[Test]
+	public void Query_TheTypedDocumentIntoAMember_ShapesItAsTheDocumentAsTheRow()
+	{
+		// RENAME _source AS order: the copy of _source is shaped by the member's type, a single object as a list of one
+		const string response = """{"columns":[{"name":"order","type":"_source"}],"values":[[{"reference":"A1","lines":{"sku":"a","qty":1}}]]}""";
+		var row = Orders(response)
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedDocumentDto { Order = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.ToList()[0];
+
+		_ = row.Order!.Reference.Should().Be("A1");
+		_ = Skus(row.Order.Lines).Should().Be("ax1");
+	}
+
+	[Test]
 	public void Query_ABinaryMember_IsReadAsTheSerializerReadsIt()
 	{
 		// a byte array is a base64 string to the serializer, not a list to wrap a single value into

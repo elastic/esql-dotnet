@@ -28,7 +28,8 @@ internal sealed class ColumnNode
 
 	/// <summary>
 	/// On the <c>_source</c> leaf, the members declared as read from the document: the leaf then writes
-	/// each of them, not the document itself.
+	/// each of them, not the document itself. On a copy of <c>_source</c> under the name of a member, the
+	/// member that takes the document, shaped by its contract.
 	/// </summary>
 	public SourceReadPlan? SourceRead { get; set; }
 
@@ -139,6 +140,8 @@ internal sealed class ColumnLayout
 		if (sourceMembers is { Count: > 0 })
 			BindSourceMembers(root, columns, sourceMembers, typeInfo, options);
 
+		var readsDocuments = BindDocumentColumns(root, columns, typeInfo, options) || sourceMembers is { Count: > 0 };
+
 		var maxDepth = ComputeMaxDepth(root);
 
 		var effectiveMaxDepth = EffectiveMaxDepth(options);
@@ -164,7 +167,7 @@ internal sealed class ColumnLayout
 		// The binder is cached together with this layout in the reader's column layout cache, so
 		// eligibility is decided once per (target type, column schema).
 		layout.DirectBinder = columnCount > 0 && typeInfo is not null
-			&& sourceMembers is not { Count: > 0 }
+			&& !readsDocuments
 			? DirectRowBinder.TryCreate(layout, columns, typeInfo, metadata)
 			: null;
 		layout.BatchesRows = layout.DirectBinder is null && branchNodeCount > 0 && maxDepth < effectiveMaxDepth;
@@ -255,6 +258,39 @@ internal sealed class ColumnLayout
 		}
 
 		leaf.SourceRead = plan;
+	}
+
+	/// <summary>
+	/// Shapes a copy of <c>_source</c> under the name of a member, as <c>RENAME _source AS document</c> gives one for a
+	/// member that takes the whole document, by the contract of that member, as the document read into the row is:
+	/// a single value where the contract has a list is read as a list of one. Returns true when it shapes one.
+	/// </summary>
+	private static bool BindDocumentColumns(
+		ColumnNode root,
+		ReadOnlySpan<EsqlResponseReader.ColumnInfo> columns,
+		JsonTypeInfo? typeInfo,
+		JsonSerializerOptions options)
+	{
+		if (typeInfo is null || root.Children is null)
+			return false;
+
+		var binds = false;
+		foreach (var leaf in root.Children)
+		{
+			if (leaf.ColumnIndex < 0 || leaf.SourceRead is not null || columns[leaf.ColumnIndex].Type != "_source")
+				continue;
+
+			var plan = new SourceReadPlan { IgnoreCase = options.PropertyNameCaseInsensitive };
+			var shape = MemberShape(plan, typeInfo, leaf.PropertyName);
+			if (shape.Contract is null)
+				continue;
+
+			plan.DocumentMembers.Add(new SourceBinding(leaf.PrefixBytes, shape));
+			leaf.SourceRead = plan;
+			binds = true;
+		}
+
+		return binds;
 	}
 
 	/// <summary>The shape of the row member with the JSON name <paramref name="jsonName"/>; a copy when the row's contract has no such member.</summary>
