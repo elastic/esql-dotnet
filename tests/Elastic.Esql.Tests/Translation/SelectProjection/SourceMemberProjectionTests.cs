@@ -469,6 +469,28 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void LookupJoin_TheDocumentIntoAMemberNamedLikeALookupColumn_KeepsSourceOnce()
+	{
+		// renamed onto a column of the lookup side, _source would be an EVAL copy, which EVAL does not take
+		var esql = CreateQuery<LogEntry>()
+			.From("employees")
+			.LookupJoin<LogEntry, LanguageLookup, int, object>(
+				"languages_lookup",
+				outer => outer.StatusCode,
+				inner => inner.LanguageCode,
+				(outer, inner) => new { LanguageName = EsqlMetadata.Source }
+			)
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM employees METADATA _source
+            | LOOKUP JOIN languages_lookup ON statusCode == languageCode
+            | KEEP _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
 	public void AsDocuments_AfterAJoinThatProjects_ThrowsNotSupported()
 	{
 		var query = CreateQuery<LogEntry>()
@@ -703,6 +725,22 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_TwoMembersThatTakeTheDocument_KeepSourceOnce()
+	{
+		// two aliases of _source would be EVAL copies, which EVAL does not take: both are read from the one column
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedDocumentDto { Document = EsqlMetadata.Source, Order = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | KEEP _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
 	public void Select_TheDocumentInANestedObjectBesideAMemberFromTheDocument_ThrowsNotSupported()
 	{
 		var query = CreateQuery<SourcedOrder>()
@@ -711,6 +749,6 @@ public class SourceMemberProjectionTests : EsqlTestBase
 
 		var act = () => query.ToString();
 
-		_ = act.Should().Throw<NotSupportedException>().WithMessage("The document fills a member of the result row itself*");
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*takes the whole document, which is read here from the _source column*");
 	}
 }

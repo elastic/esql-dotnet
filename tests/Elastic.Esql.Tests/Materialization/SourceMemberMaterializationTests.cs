@@ -369,6 +369,18 @@ public class SourceMemberMaterializationTests
 	}
 
 	[Test]
+	public void Query_TwoMembersThatTakeTheDocument_AreBothFilledFromTheOneColumn()
+	{
+		var row = Orders(Document("""{"reference":"A1","lines":{"sku":"a","qty":1}}"""))
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedDocumentDto { Document = EsqlMetadata.Source, Order = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.ToList()[0];
+
+		_ = row.Document!["reference"]!.GetValue<string>().Should().Be("A1");
+		_ = Skus(row.Order!.Lines).Should().Be("ax1");
+	}
+
+	[Test]
 	public void Query_ABinaryMember_IsReadAsTheSerializerReadsIt()
 	{
 		// a byte array is a base64 string to the serializer, not a list to wrap a single value into

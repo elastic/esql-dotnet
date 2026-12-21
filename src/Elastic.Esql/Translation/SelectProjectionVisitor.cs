@@ -28,14 +28,20 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	private int _nestedDepth;
 	private Dictionary<string, string>? _outerFieldRemappings;
 
-	// the members that take the whole document, with EsqlMetadata.Source or SourceAs<T>(), each an alias of _source
+	private const string SourceColumn = "_source";
+
+	// the members that take the whole document, with EsqlMetadata.Source or SourceAs<T>(): an alias of _source, or _source
+	// itself for a member named so
 	private readonly List<DocumentMember> _documentMembers = [];
+
+	// the columns of the lookup side of the join whose result selector is being translated, which an alias cannot rename to
+	private HashSet<string>? _lookupColumns;
 
 	private enum ProjectionKind { Keep, Rename, Eval }
 
 	private sealed record ProjectionEntry(ProjectionKind Kind, string ResultField, string? SourceField, Expression? SourceExpression);
 
-	private sealed record DocumentMember(ProjectionEntry Alias, ICustomAttributeProvider Target, string? TargetName, string ResultField, bool IsNested);
+	private sealed record DocumentMember(ICustomAttributeProvider Target, string? TargetName, string ResultField, bool IsNested);
 
 	/// <summary>
 	/// Result of projection translation.
@@ -78,11 +84,13 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	public ProjectionResult TranslateJoinProjection(
 		LambdaExpression lambda,
 		ParameterExpression outerParam,
-		Dictionary<string, string>? outerFieldRemappings
+		Dictionary<string, string>? outerFieldRemappings,
+		HashSet<string>? lookupColumns = null
 	)
 	{
 		_outerParameter = outerParam;
 		_outerFieldRemappings = outerFieldRemappings;
+		_lookupColumns = lookupColumns;
 		try
 		{
 			return TranslateCore(() => ClassifyLambda(lambda));
@@ -91,6 +99,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 		{
 			_outerParameter = null;
 			_outerFieldRemappings = null;
+			_lookupColumns = null;
 		}
 	}
 
@@ -167,7 +176,6 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 
 		// Pass 1: classify all projection members
 		classifyMembers();
-		ReadDocumentMembersFromSource();
 
 		var keepFields = new List<string>();
 		var aliases = new List<(string Source, string Target)>();
@@ -199,13 +207,26 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 
 		var renameFields = new List<(string, string)>();
 		var aliasCopies = new List<(string, string)>();
+		var documentAliases = new List<DocumentMember>();
 		foreach (var (source, target) in aliases)
 		{
-			if (keptSources.Contains(source) || sourceUses[source] > 1 || _referencedFields.Contains(target))
+			var copied = keptSources.Contains(source) || sourceUses[source] > 1 || _referencedFields.Contains(target);
+
+			// EVAL does not take a _source, and a join turns a RENAME onto a lookup column into an EVAL copy
+			if (source == SourceColumn && (copied || _lookupColumns?.Contains(target) == true)
+				&& _documentMembers.Find(member => member.ResultField == target) is { } document)
+			{
+				documentAliases.Add(document);
+				continue;
+			}
+
+			if (copied)
 				aliasCopies.Add((target, source));
 			else
 				renameFields.Add((source, target));
 		}
+
+		ReadDocumentMembersFromSource(keepFields, documentAliases);
 
 		// Pass 3, only when a computed field reads a renamed source: the RENAME has removed that
 		// column by the time the EVAL runs, so the computation must read the alias instead.
@@ -228,28 +249,31 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	}
 
 	/// <summary>
-	/// Beside a member read from a path of the document, <c>_source</c> stays a column for the reader, so a member that
-	/// takes the whole document cannot be an alias of it: a RENAME would take it from the reader, and EVAL does not take
-	/// a <c>_source</c>. That member is read from the same column instead, as the whole document.
+	/// A member that takes the whole document is an alias of <c>_source</c>, which ES|QL gives it only by a RENAME: EVAL does
+	/// not take a <c>_source</c>. Where the alias cannot be a RENAME, because <c>_source</c> stays a column, is the source of
+	/// another alias, is read by a computed field, or would be renamed onto a column of the lookup side of a join, the member
+	/// is read from the <c>_source</c> column instead, as the whole document, and <c>_source</c> is kept.
 	/// </summary>
-	private void ReadDocumentMembersFromSource()
+	private void ReadDocumentMembersFromSource(List<string> keepFields, List<DocumentMember> aliases)
 	{
-		if (_context.SourceMembers.Count == 0)
-			return;
+		foreach (var alias in aliases)
+			AddDocumentMember(alias);
 
-		foreach (var member in _documentMembers)
+		if (aliases.Count > 0 && !keepFields.Contains(SourceColumn))
+			keepFields.Add(SourceColumn);
+	}
+
+	private void AddDocumentMember(DocumentMember member)
+	{
+		// the _source column fills members of the row itself, as for a member read at a path
+		if (member.IsNested)
 		{
-			// the leaf of _source fills members of the row itself, as for a member read at a path
-			if (member.IsNested)
-			{
-				throw new NotSupportedException(
-					$"The document fills a member of the result row itself beside {TranslationExtensions.SourceAsName}(o.Member), "
-					+ $"not of an object nested in it, as {member.TargetName} is. Read it into a member of the row.");
-			}
-
-			_ = _projections.Remove(member.Alias);
-			_context.SourceMembers.Add(new SourceMember(JsonNameOf(member.Target, member.TargetName), []) { Column = member.ResultField });
+			throw new NotSupportedException(
+				$"{member.TargetName} takes the whole document, which is read here from the _source column, and that fills members "
+				+ "of the result row itself, not of an object nested in it. Read it into a member of the row.");
 		}
+
+		_context.SourceMembers.Add(new SourceMember(JsonNameOf(member.Target, member.TargetName), []) { Column = member.ResultField });
 	}
 
 	private List<(string, string)> TranslateEvalExpressions()
@@ -406,10 +430,9 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 				return;
 			}
 
-			var alias = new ProjectionEntry(ProjectionKind.Rename, resultField, metaName, null);
-			_projections.Add(alias);
+			_projections.Add(new ProjectionEntry(ProjectionKind.Rename, resultField, metaName, null));
 			if (metaMember.Name == nameof(EsqlMetadata.Source))
-				_documentMembers.Add(new DocumentMember(alias, target, targetName, resultField, IsNested: _nestedDepth > 0));
+				_documentMembers.Add(new DocumentMember(target, targetName, resultField, IsNested: _nestedDepth > 0));
 			return;
 		}
 
@@ -463,9 +486,8 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 				return;
 			}
 
-			var alias = new ProjectionEntry(ProjectionKind.Rename, resultField, metaName, null);
-			_projections.Add(alias);
-			_documentMembers.Add(new DocumentMember(alias, target, targetName, resultField, IsNested: _nestedDepth > 0));
+			_projections.Add(new ProjectionEntry(ProjectionKind.Rename, resultField, metaName, null));
+			_documentMembers.Add(new DocumentMember(target, targetName, resultField, IsNested: _nestedDepth > 0));
 			return;
 		}
 

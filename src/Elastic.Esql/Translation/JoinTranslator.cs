@@ -60,12 +60,12 @@ internal sealed class JoinTranslator(EsqlTranslationContext context, ProjectionC
 		if (whereNotNullField is not null)
 			_context.Commands.Add(new WhereCommand($"{whereNotNullField} IS NOT NULL"));
 
+		var innerFieldNames = _context.GetAllFieldNames(innerType);
 		var projectionVisitor = new SelectProjectionVisitor(_context);
 		// the outer parameter is named either way: the lookup side is the other one, and a
 		// guard on it is meaningful, since a row with no match leaves it null
-		var result = projectionVisitor.TranslateJoinProjection(resultLambda, resultLambda.Parameters[0], remappings);
+		var result = projectionVisitor.TranslateJoinProjection(resultLambda, resultLambda.Parameters[0], remappings, innerFieldNames);
 
-		var innerFieldNames = _context.GetAllFieldNames(innerType);
 		_projectionEmitter.Emit(result, innerFieldNames);
 
 		// the rows are what the selector built, not the documents _source holds; raised after the translation,
