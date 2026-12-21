@@ -108,6 +108,18 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 			return;
 		}
 
+		// the property EsqlMetadata.Source as the row is the document itself, as SourceAs<JsonObject>() is, rather than a
+		// row holding it; it names the document's _source, so it reads it after a projection as well
+		if (lambda.Body is MemberExpression { Expression: null, Member: { Name: nameof(EsqlMetadata.Source) } metadataMember }
+			&& metadataMember.DeclaringType == typeof(EsqlMetadata)
+			&& !_context.InsideForkBranch)
+		{
+			var sourceName = ResolveSourceMetadata();
+			_projections.Add(new ProjectionEntry(ProjectionKind.Keep, sourceName, sourceName, null));
+			_context.SourceMembers.Add(new SourceMember(string.Empty, []));
+			return;
+		}
+
 		ThrowIfReadsAMemberAsTheRow(lambda.Body);
 		_ = Visit(lambda.Body);
 	}

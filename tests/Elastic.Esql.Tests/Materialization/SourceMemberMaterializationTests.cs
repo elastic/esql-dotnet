@@ -4,6 +4,7 @@
 
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Elastic.Esql.Core;
 using Elastic.Esql.Materialization;
 using Elastic.Esql.Tests.Execution;
@@ -332,6 +333,17 @@ public class SourceMemberMaterializationTests
 
 		_ = row.Order!.Reference.Should().Be("A1");
 		_ = Skus(row.Order.Lines).Should().Be("ax1");
+	}
+
+	[Test]
+	public void Query_TheSourcePropertyAsTheRow_IsTheDocumentAsSourceAsIs()
+	{
+		const string document = """{"reference":"A1","total":10}""";
+		var source = Orders(Document(document)).From("orders", MetadataField.Source).Select(o => EsqlMetadata.Source).ToList()[0];
+		var sourceAs = Orders(Document(document)).From("orders", MetadataField.Source).Select(o => EsqlMetadata.SourceAs<JsonObject>()).ToList()[0];
+
+		_ = source.ToJsonString().Should().Be(document);
+		_ = sourceAs.ToJsonString().Should().Be(document);
 	}
 
 	[Test]

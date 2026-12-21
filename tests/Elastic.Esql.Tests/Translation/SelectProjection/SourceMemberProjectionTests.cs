@@ -598,6 +598,22 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_TheSourcePropertyAsTheRow_KeepsOnlySource()
+	{
+		// the row is the document, as with SourceAs<JsonObject>(): the other metadata would be members of it
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders", MetadataField.Source | MetadataField.Score)
+			.Select(o => EsqlMetadata.Source)
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _score, _source
+            | KEEP _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
 	public void Select_AnIdentitySelectAfterAMemberFromTheDocument_KeepsTheProjection()
 	{
 		var esql = CreateQuery<SourcedOrder>()
