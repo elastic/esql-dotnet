@@ -369,6 +369,18 @@ public class SourceMemberMaterializationTests
 	}
 
 	[Test]
+	public void Query_AMemberNamedSourceBesideAMemberFromTheDocument_IsTheDocument()
+	{
+		var row = Orders(Document("""{"reference":"A1","lines":[{"sku":"a","qty":1}]}"""))
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedDocumentDto { Source = EsqlMetadata.Source, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.ToList()[0];
+
+		_ = row.Source!["reference"]!.GetValue<string>().Should().Be("A1");
+		_ = Skus(row.Lines).Should().Be("ax1");
+	}
+
+	[Test]
 	public void Query_TwoMembersThatTakeTheDocument_AreBothFilledFromTheOneColumn()
 	{
 		var row = Orders(Document("""{"reference":"A1","lines":{"sku":"a","qty":1}}"""))

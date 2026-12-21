@@ -741,6 +741,21 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_AMemberNamedSourceBesideAMemberFromTheDocument_KeepsSourceOnce()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new { _source = EsqlMetadata.Source, Lines = EsqlMetadata.SourceAs(o.Lines) })
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | KEEP _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
 	public void Select_TheDocumentInANestedObjectBesideAMemberFromTheDocument_ThrowsNotSupported()
 	{
 		var query = CreateQuery<SourcedOrder>()

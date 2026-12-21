@@ -1201,6 +1201,9 @@ public class SourcedDocumentDto
 
 	public JsonObject? Document { get; set; }
 
+	[JsonPropertyName("_source")]
+	public JsonObject? Source { get; set; }
+
 	public SourcedOrder? Order { get; set; }
 
 	public List<SourcedLine> Lines { get; set; } = [];

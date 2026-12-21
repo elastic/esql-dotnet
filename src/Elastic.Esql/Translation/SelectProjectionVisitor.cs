@@ -252,7 +252,9 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	/// A member that takes the whole document is an alias of <c>_source</c>, which ES|QL gives it only by a RENAME: EVAL does
 	/// not take a <c>_source</c>. Where the alias cannot be a RENAME, because <c>_source</c> stays a column, is the source of
 	/// another alias, is read by a computed field, or would be renamed onto a column of the lookup side of a join, the member
-	/// is read from the <c>_source</c> column instead, as the whole document, and <c>_source</c> is kept.
+	/// is read from the <c>_source</c> column instead, as the whole document, and <c>_source</c> is kept. A member named
+	/// <c>_source</c> is read from it as well whenever the column fills members, since the reader then writes those
+	/// members rather than the column.
 	/// </summary>
 	private void ReadDocumentMembersFromSource(List<string> keepFields, List<DocumentMember> aliases)
 	{
@@ -261,6 +263,15 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 
 		if (aliases.Count > 0 && !keepFields.Contains(SourceColumn))
 			keepFields.Add(SourceColumn);
+
+		if (_context.SourceMembers.Count == 0)
+			return;
+
+		foreach (var member in _documentMembers)
+		{
+			if (member.ResultField == SourceColumn)
+				AddDocumentMember(member);
+		}
 	}
 
 	private void AddDocumentMember(DocumentMember member)
@@ -424,13 +435,9 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 			&& metaMember.DeclaringType == typeof(EsqlMetadata))
 		{
 			var metaName = ResolveMetadataMember(metaMember.Name);
-			if (metaName == resultField)
-			{
-				_projections.Add(new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null));
-				return;
-			}
-
-			_projections.Add(new ProjectionEntry(ProjectionKind.Rename, resultField, metaName, null));
+			_projections.Add(metaName == resultField
+				? new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null)
+				: new ProjectionEntry(ProjectionKind.Rename, resultField, metaName, null));
 			if (metaMember.Name == nameof(EsqlMetadata.Source))
 				_documentMembers.Add(new DocumentMember(target, targetName, resultField, IsNested: _nestedDepth > 0));
 			return;
@@ -480,13 +487,9 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 		if (sourceExpression.IsSourceAsCall())
 		{
 			var metaName = ResolveSourceMetadata();
-			if (metaName == resultField)
-			{
-				_projections.Add(new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null));
-				return;
-			}
-
-			_projections.Add(new ProjectionEntry(ProjectionKind.Rename, resultField, metaName, null));
+			_projections.Add(metaName == resultField
+				? new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null)
+				: new ProjectionEntry(ProjectionKind.Rename, resultField, metaName, null));
 			_documentMembers.Add(new DocumentMember(target, targetName, resultField, IsNested: _nestedDepth > 0));
 			return;
 		}
