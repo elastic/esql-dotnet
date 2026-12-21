@@ -52,6 +52,7 @@ namespace Elastic.Esql.Tests;
 [JsonSerializable(typeof(SourcedOrderDto))]
 [JsonSerializable(typeof(SourcedDocumentDto))]
 [JsonSerializable(typeof(SourcedHitDto))]
+[JsonSerializable(typeof(ConvertibleQuantity))]
 [JsonSerializable(typeof(SourcedGroupedOrder))]
 [JsonSerializable(typeof(Dictionary<string, List<SourcedLine>>))]
 [JsonSerializable(typeof(SimpleDocument))]
@@ -1209,6 +1210,14 @@ public class SourcedDocumentDto
 	public SourcedOrder? Order { get; set; }
 
 	public List<SourcedLine> Lines { get; set; } = [];
+}
+
+/// <summary>A row with a conversion of its own: the operator computes a value the column does not hold.</summary>
+public class ConvertibleQuantity
+{
+	public int Quantity { get; set; }
+
+	public static explicit operator int(ConvertibleQuantity quantity) => quantity.Quantity + 1;
 }
 
 /// <summary>An object nested in a projection, holding the whole document in a member.</summary>

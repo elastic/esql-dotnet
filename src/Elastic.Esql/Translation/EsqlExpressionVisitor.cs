@@ -531,12 +531,17 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 			};
 	}
 
-	/// <summary>A selector that returns its parameter, possibly through a conversion.</summary>
+	/// <summary>
+	/// A selector that returns its parameter, possibly through a conversion to a type the row already is, such as
+	/// <c>object</c>, a base type or its own nullable form. A conversion that can change the value, as a numeric one or one
+	/// an operator defines, makes the selector a projection of its own, which is checked and translated as such.
+	/// </summary>
 	private static bool IsIdentitySelector(LambdaExpression lambda)
 	{
 		var body = lambda.Body;
 
-		while (body is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert)
+		while (body is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } convert
+			&& (convert.Type.IsAssignableFrom(convert.Operand.Type) || Nullable.GetUnderlyingType(convert.Type) == convert.Operand.Type))
 			body = convert.Operand;
 
 		return lambda.Parameters.Count == 1 && body == lambda.Parameters[0];

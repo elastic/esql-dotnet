@@ -74,6 +74,34 @@ public class ChainedSelectTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_TheRowConvertedByAnOperator_ThrowsNotSupported()
+	{
+		// the operator computes Quantity + 1: taken for an identity, the Select handed back the column, 300 for 301
+		var act = () => CreateQuery<ConvertibleQuantity>()
+			.From("amounts")
+			.Keep("quantity")
+			.Select(q => (int)q)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts ConvertibleQuantity to Int32 can change the value*");
+	}
+
+	[Test]
+	public void Select_ASumConvertedToAnInteger_ThrowsNotSupported()
+	{
+		var act = () => CreateQuery<LogEntry>()
+			.From("logs-*")
+			.GroupBy(l => l.Level)
+			.Select(g => g.Sum(l => l.Duration))
+			.Select(d => (int)d)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts Double to Int32 can change the value*");
+	}
+
+	[Test]
 	public void ChainedSelect_NarrowToTwoFields_SingleKeep()
 	{
 		var esql = CreateQuery<LogEntry>()

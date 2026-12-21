@@ -418,7 +418,7 @@ query
 // | KEEP message
 ```
 
-A `Select(x => x)` that hands the row back as it is projects nothing, wherever it stands: merged with the `Select` before it, or after a `Take`, a `Where` or any other operator, the rows stay as they were.
+A `Select(x => x)` that hands the row back as it is projects nothing, wherever it stands: merged with the `Select` before it, or after a `Take`, a `Where` or any other operator, the rows stay as they were. So does one that converts the row only to a type it already is, such as `object`; a conversion that can change the value, as one that an operator of the row's type defines, is refused as in any other `Select`.
 
 ### Null-guarded nested projections
 
