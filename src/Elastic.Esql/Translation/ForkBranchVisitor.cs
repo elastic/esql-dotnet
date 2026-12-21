@@ -27,7 +27,8 @@ internal static class ForkBranchVisitor
 		Type elementType,
 		MetadataField inheritedMetadata,
 		bool inlineParameters,
-		EsqlTranslationContext parentContext)
+		EsqlTranslationContext parentContext,
+		out EsqlTranslationContext branchContext)
 	{
 		// Substitute the branch's input parameter with a synthetic root expression.
 		var branchParameter = branchLambda.Parameters[0];
@@ -42,7 +43,11 @@ internal static class ForkBranchVisitor
 		// a branch starts from whatever the parent had built: if the rows were already
 		// projected there, they are projected in the branch too
 		visitor.Context.HasProjected = parentContext.HasProjected;
+		// and the members that hold the whole document there hold it in the branch
+		visitor.Context.DocumentRowType = parentContext.DocumentRowType;
+		visitor.Context.DocumentColumns.UnionWith(parentContext.DocumentColumns);
 		visitor.Context.Parent = parentContext;
+		branchContext = visitor.Context;
 
 		// Share the parent's parameter accumulator so closure-captured values inside branches
 		// land in the final params payload (and uniquely-suffixed names are reserved across branches).

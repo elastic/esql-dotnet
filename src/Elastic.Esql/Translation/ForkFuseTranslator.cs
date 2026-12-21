@@ -47,18 +47,28 @@ internal sealed class ForkFuseTranslator(EsqlQueryProvider provider, EsqlTransla
 		var branches = new List<ForkBranch>(branchesArray.Length);
 		var inheritedMetadata = _context.ActiveMetadata;
 
+		// the rows after the FORK are those of its branches: a member that holds the whole document in one of them holds it
+		HashSet<string> documentColumns = [];
+		Type? documentRowType = null;
+
 		for (var i = 0; i < branchesArray.Length; i++)
 		{
 			if (branchesArray.GetValue(i) is not LambdaExpression branchLambda)
 				throw new NotSupportedException($"Fork branch {i + 1} must be a lambda expression.");
 
-			var branch = ForkBranchVisitor.Translate(_provider, branchLambda, elementType, inheritedMetadata, inlineParameters: inlineParameters, _context);
+			var branch = ForkBranchVisitor.Translate(_provider, branchLambda, elementType, inheritedMetadata, inlineParameters: inlineParameters, _context, out var branchContext);
 			_context.HasProjected |= branch.HasProjected;
 			if (branch.Fragments.Count == 0)
 				throw new NotSupportedException($"Fork branch {i + 1} produced no commands.");
 
+			documentColumns.UnionWith(branchContext.DocumentColumns);
+			documentRowType ??= branchContext.DocumentRowType;
 			branches.Add(branch);
 		}
+
+		_context.DocumentColumns.Clear();
+		_context.DocumentColumns.UnionWith(documentColumns);
+		_context.DocumentRowType = documentRowType;
 
 		_context.Commands.Add(new ForkCommand(branches));
 		_context.ForkActive = true;

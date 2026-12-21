@@ -197,6 +197,14 @@ internal sealed class SelectMergingVisitor : ExpressionVisitor
 		{
 			source = source.UnwrapConvertExpressions();
 
+			// what the projection before reads from _source has no member to take: the two Selects stay apart, and the
+			// translation refuses the second, which reads inside it
+			if (source.IsSourceAsCall() || IsTheSourceProperty(source))
+			{
+				resolved = null!;
+				return false;
+			}
+
 			if (TryResolveFromInitializer(source, member, out resolved))
 				return true;
 
@@ -240,6 +248,10 @@ internal sealed class SelectMergingVisitor : ExpressionVisitor
 			resolved = null!;
 			return false;
 		}
+
+		private static bool IsTheSourceProperty(Expression expression) =>
+			expression is MemberExpression { Expression: null, Member: { Name: nameof(EsqlMetadata.Source), DeclaringType: var declaringType } }
+			&& declaringType == typeof(EsqlMetadata);
 
 		private static bool TryCreateMemberAccess(Expression source, MemberInfo member, out Expression resolved)
 		{

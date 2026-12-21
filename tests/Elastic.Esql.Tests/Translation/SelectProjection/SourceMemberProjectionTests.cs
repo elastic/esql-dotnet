@@ -868,4 +868,124 @@ public class SourceMemberProjectionTests : EsqlTestBase
 
 		_ = act.Should().Throw<NotSupportedException>().WithMessage("*takes the whole document, which is read here from the _source column*");
 	}
+
+	[Test]
+	public void Where_InsideTheDocumentTakenIntoAMember_ThrowsNotSupported()
+	{
+		// renamed from _source, the member holds the document in its column, but the members inside it have none
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedDocumentDto { Reference = o.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.Where(d => d.Order!.Total > 0);
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("'Where' cannot use d.Order.Total: the projection before it takes the whole document into d.Order*");
+	}
+
+	[Test]
+	public void OrderBy_InsideTheDocumentTakenIntoAMember_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedDocumentDto { Reference = o.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.OrderBy(d => d.Order!.Total);
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("'OrderBy' cannot use d.Order.Total*");
+	}
+
+	[Test]
+	public void Select_InsideTheDocumentTakenIntoAMember_ThrowsNotSupported()
+	{
+		// the two Selects stay apart: the document has no member to merge into the second
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedDocumentDto { Reference = o.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.Select(d => new { d.Reference, d.Order!.Total });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("'Select' cannot use d.Order.Total*");
+	}
+
+	[Test]
+	public void GroupBy_SummingInsideTheDocumentTakenIntoAMember_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedDocumentDto { Reference = o.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.GroupBy(d => d.Reference)
+			.Select(g => new { g.Key, Total = g.Sum(d => d.Order!.Total) });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("'Select' cannot use d.Order.Total*");
+	}
+
+	[Test]
+	public void LookupJoin_OnAKeyInsideTheDocumentTakenIntoAMember_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedDocumentDto { Reference = o.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.LookupJoin<SourcedDocumentDto, SourcedOrder, double, object>(
+				"orders_lookup",
+				outer => outer.Order!.Total,
+				inner => inner.Total,
+				(outer, inner) => new { outer.Reference, inner!.Total }
+			);
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("'LookupJoin' cannot use outer.Order.Total*");
+	}
+
+	[Test]
+	public void Fork_ABranchReadingInsideTheDocumentTakenIntoAMember_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedDocumentDto { Reference = o.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.Fork(b => b.Where(d => d.Order!.Total > 1), b => b.Where(d => d.Reference == "A"));
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("'Where' cannot use d.Order.Total*");
+	}
+
+	[Test]
+	public void Where_InsideTheDocumentTheBranchesOfAForkTookIntoAMember_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedDocumentDto>()
+			.From("orders", MetadataField.Source)
+			.Fork(
+				b => b.Where(d => d.Reference == "a").Select(d => new SourcedDocumentDto { Reference = d.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() }),
+				b => b.Where(d => d.Reference == "b").Select(d => new SourcedDocumentDto { Reference = d.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() }))
+			.Where(d => d.Order!.Total > 1);
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("'Where' cannot use d.Order.Total*");
+	}
+
+	[Test]
+	public void Where_OnAColumnBesideTheDocumentTakenIntoAMember_StaysOnTheColumn()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedDocumentDto { Reference = o.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.Where(d => d.Reference == "A")
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | RENAME _source AS order
+            | KEEP reference, order
+            | WHERE reference == "A"
+            """.NativeLineEndings());
+	}
 }

@@ -478,6 +478,8 @@ A projection that reads the document into the row has to be the first one: after
 
 After a projection that reads the document, the members it reads have no column, and after the whole row only `_source` is left. A `Where`, an `OrderBy` or any other operator that uses those members is refused, and so is a later `Select`: filter and sort before the projection, and project what is needed in it. `Keep`, `Drop`, `Fork`, `Fuse`, `LookupJoin`, `LeftJoin`, `Completion`, `RawEsql`, `Join`, `GroupJoin` and `SelectMany` change the columns, so they are refused after it even when they use none of those members: apply them before the projection. `Take`, `First` and `Count` work as before.
 
+A member that takes the whole document by a `RENAME` of `_source` keeps a column of its own, which the operators after the projection can carry, but the members inside the document have none. `Where(x => x.Document.Total > 0)` after `Select(o => new { Document = EsqlMetadata.SourceAs<Order>() })` is refused, in a `Fork` branch or after one too: filter on `o.Total` before the projection.
+
 Two limits come from `_source` itself:
 
 - `_source` keeps the keys as they were indexed. A document indexed as `{"shipping.lines": [...]}` fills the columns `shipping.lines.sku` and `shipping.lines.qty`, but the reader looks for `shipping` and then `lines` inside it, so `SourceAs(o.Shipping.Lines)` stays empty and `AsDocuments()` leaves `Shipping` null.

@@ -341,7 +341,12 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 	/// </summary>
 	private void ThrowIfUsingMembersReadFromSource(MethodCallExpression node, bool isQueryOperator)
 	{
-		if (Context.SourceMembers.Count == 0 || !isQueryOperator)
+		if (!isQueryOperator)
+			return;
+
+		ThrowIfReadingInsideADocument(node);
+
+		if (Context.SourceMembers.Count == 0)
 			return;
 
 		var methodName = node.Method.Name;
@@ -422,6 +427,73 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 
 			return node;
 		}
+	}
+
+	/// <summary>
+	/// After a projection that takes the whole document into a member by a <c>RENAME</c> of <c>_source</c>, the member's
+	/// column holds the document, and the members inside it have none: ES|QL reads no member of a <c>_source</c>. An
+	/// operator that reads one, as in <c>Where(x =&gt; x.Document.Total &gt; 0)</c>, is refused rather than sent.
+	/// </summary>
+	private void ThrowIfReadingInsideADocument(MethodCallExpression node)
+	{
+		if (Context.DocumentRowType is not { } rowType || Context.DocumentColumns.Count == 0)
+			return;
+
+		var finder = new DocumentMemberUseFinder(rowType, Context.DocumentColumns, Context);
+		foreach (var argument in node.Arguments.Skip(1))
+		{
+			if (argument is not UnaryExpression { Operand: LambdaExpression lambda } || finder.Find(lambda.Body) is not { } read)
+				continue;
+
+			var methodName = node.Method.Name;
+			throw new NotSupportedException(
+				$"'{methodName}' cannot use {read}: the projection before it takes the whole document into {read.Expression}, "
+				+ "whose members have no column of their own. "
+				+ (methodName == nameof(Queryable.Select)
+					? "Project what is needed in that projection."
+					: $"Apply '{methodName}' before that projection."));
+		}
+	}
+
+	/// <summary>
+	/// Finds a member read inside a document that a member of the row holds whole, in a lambda or in the lambdas nested in
+	/// it, such as the selector of an aggregate.
+	/// </summary>
+	private sealed class DocumentMemberUseFinder(
+		Type rowType,
+		HashSet<string> documentColumns,
+		EsqlTranslationContext context) : ExpressionVisitor
+	{
+		private MemberExpression? _found;
+
+		public MemberExpression? Find(Expression body)
+		{
+			_found = null;
+			_ = Visit(body);
+			return _found;
+		}
+
+		protected override Expression VisitMember(MemberExpression node)
+		{
+			if (_found is null
+				&& node.Expression?.UnwrapConvertExpressions() is MemberExpression holder
+				&& RowOf(holder)?.Type == rowType
+				&& documentColumns.Contains(holder.ResolveFieldName(context.Metadata)))
+			{
+				_found = node;
+				return node;
+			}
+
+			return base.VisitMember(node);
+		}
+
+		private static ParameterExpression? RowOf(MemberExpression member) =>
+			member.Expression?.UnwrapConvertExpressions() switch
+			{
+				ParameterExpression row => row,
+				MemberExpression parent => RowOf(parent),
+				_ => null
+			};
 	}
 
 	/// <summary>A selector that returns its parameter, possibly through a conversion.</summary>
