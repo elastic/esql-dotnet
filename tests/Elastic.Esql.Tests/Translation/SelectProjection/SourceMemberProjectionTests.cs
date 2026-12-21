@@ -454,6 +454,30 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_TheDocumentIntoAMemberAfterAJoinThatReturnsTheLookupSide_ReadsTheOuterDocument()
+	{
+		// in a member the document is the _source metadata field, which after a join is the outer document, as for every marker
+		var esql = CreateQuery<LogEntry>()
+			.From("employees", MetadataField.Source)
+			.LookupJoin<LogEntry, LanguageLookup, int, LanguageLookup>(
+				"languages_lookup",
+				outer => outer.StatusCode,
+				inner => inner.LanguageCode,
+				(outer, inner) => inner!
+			)
+			.Select(language => new { language.LanguageName, Employee = EsqlMetadata.SourceAs<LogEntry>() })
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM employees METADATA _source
+            | LOOKUP JOIN languages_lookup ON statusCode == languageCode
+            | RENAME _source AS employee
+            | KEEP languageName, employee
+            """.NativeLineEndings());
+	}
+
+	[Test]
 	public void AsDocuments_AfterALeftOuterJoinThatReturnsTheLookupSide_ThrowsNotSupported()
 	{
 		// GroupJoin + SelectMany, whose result is the lookup side: _source holds the outer document
