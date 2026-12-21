@@ -755,6 +755,51 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_TheDocumentAsTheRowCastToObject_IsStillTheDocument()
+	{
+		// the cast keeps the value: the row is read from _source, as the type the cast names
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => (object)EsqlMetadata.SourceAs<SourcedOrder>())
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | KEEP _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
+	public void Select_TheDocumentAsTheRowThroughAs_IsStillTheDocument()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => EsqlMetadata.SourceAs<SourcedOrder>() as object)
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | KEEP _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
+	public void Select_TheDocumentAsTheRowCastAfterAProjection_ThrowsNotSupported()
+	{
+		var act = () => CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new { o.Reference })
+			.Take(1)
+			.Select(x => (object)EsqlMetadata.SourceAs<SourcedOrder>())
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("*reads the document into the row, which a projection or a join before it has already replaced*");
+	}
+
+	[Test]
 	public void Select_AnIdentitySelectAfterAMemberFromTheDocument_KeepsTheProjection()
 	{
 		var esql = CreateQuery<SourcedOrder>()

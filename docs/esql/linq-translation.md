@@ -474,7 +474,7 @@ The whole document is shaped the same way, as the row with `AsDocuments()` or `S
 - inside a `FORK` branch: read the document after the `FORK`, as in `.Fork(...).AsDocuments()`;
 - on the lookup side of a join, because `_source` is the document of the outer side.
 
-`AsDocuments()` is the same as the `Select` above, so it ends the columns. When the document is the row, in a `Select` or in the result selector of a join, only `_source` is kept, even with other metadata requested on `From`. `Select(o => EsqlMetadata.Source)` makes the document the row too, as a `JsonObject`.
+`AsDocuments()` is the same as the `Select` above, so it ends the columns. When the document is the row, in a `Select` or in the result selector of a join, only `_source` is kept, even with other metadata requested on `From`. `Select(o => EsqlMetadata.Source)` makes the document the row too, as a `JsonObject`. A cast, or an `as`, to a type the document already is, such as `object` or a base type, leaves it the row, read as that type.
 
 A projection that reads the document into the row has to be the first one: after another projection, or a join that returns anything but the outer document, the row is no longer the document, so `AsDocuments()`, `SourceAs<T>()` as the row and `SourceAs(o.Member)` there are refused. In a member, `SourceAs<T>()` and `EsqlMetadata.Source` read `_source` as every `EsqlMetadata` marker reads its field: after a projection it is still the document of the `FROM`, and after a join the document of the outer side, as [LOOKUP JOIN and metadata](vector-search.md#lookup-join-and-metadata) says, whatever type the member gives it.
 

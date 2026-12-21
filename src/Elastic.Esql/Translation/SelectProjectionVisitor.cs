@@ -114,10 +114,12 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	/// <summary>
 	/// Classifies the members of a projection lambda. The whole row from the document,
 	/// <c>Select(o => EsqlMetadata.SourceAs&lt;T&gt;())</c>, is <c>_source</c>, declared as a member with an empty path.
+	/// A conversion that keeps the value, as to <c>object</c> or a base type, leaves it the document, read as that type.
 	/// </summary>
 	private void ClassifyLambda(LambdaExpression lambda)
 	{
-		if (lambda.Body is MethodCallExpression { Arguments.Count: 0 } && lambda.Body.IsSourceAsCall())
+		var body = lambda.Body.WithoutConversionsThatKeepTheValue();
+		if (body is MethodCallExpression { Arguments.Count: 0 } && body.IsSourceAsCall())
 		{
 			var sourceName = _context.RequestSourceOrThrow(bindsRowMembers: true);
 			_projections.Add(new ProjectionEntry(ProjectionKind.Keep, sourceName, sourceName, null));
@@ -127,7 +129,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 
 		// the property EsqlMetadata.Source as the row is the document itself, as SourceAs<JsonObject>() is, rather than a
 		// row holding it; it names the document's _source, so it reads it after a projection as well
-		if (lambda.Body is MemberExpression { Expression: null, Member: { Name: nameof(EsqlMetadata.Source) } metadataMember }
+		if (body is MemberExpression { Expression: null, Member: { Name: nameof(EsqlMetadata.Source) } metadataMember }
 			&& metadataMember.DeclaringType == typeof(EsqlMetadata)
 			&& !_context.InsideForkBranch)
 		{

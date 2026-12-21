@@ -361,6 +361,18 @@ public class SourceMemberMaterializationTests
 		_ = sourceAs.ToJsonString().Should().Be(document);
 	}
 
+	[Test]
+	public void Query_TheDocumentAsTheRowUnderACast_IsTheDocument()
+	{
+		// a cast to a type the document already is keeps it the row: not a row holding a _source column
+		const string document = """{"reference":"A1","total":10}""";
+		var source = Orders(Document(document)).From("orders", MetadataField.Source).Select(o => (JsonNode)EsqlMetadata.Source).ToList()[0];
+		var sourceAs = Orders(Document(document)).From("orders", MetadataField.Source).Select(o => (JsonNode)EsqlMetadata.SourceAs<JsonObject>()).ToList()[0];
+
+		_ = source.ToJsonString().Should().Be(document);
+		_ = sourceAs.ToJsonString().Should().Be(document);
+	}
+
 	private static EsqlQueryable<T> Rows<T>(string responseJson) =>
 		new(new EsqlQueryProvider(
 			new JsonSerializerOptions { TypeInfoResolver = EsqlTestMappingContext.Default, PropertyNamingPolicy = JsonNamingPolicy.CamelCase },
