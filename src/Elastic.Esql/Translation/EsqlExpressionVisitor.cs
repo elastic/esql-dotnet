@@ -997,7 +997,7 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 		}
 		else
 		{
-			Context.Commands.Add(new LookupJoinCommand(lookupIndex, onCondition));
+			JoinTranslator.EmitJoinWithoutProjection(lookupIndex, onCondition);
 		}
 	}
 

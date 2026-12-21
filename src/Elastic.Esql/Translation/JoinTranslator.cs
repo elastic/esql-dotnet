@@ -21,7 +21,10 @@ internal sealed class JoinTranslator(EsqlTranslationContext context, ProjectionC
 
 	/// <summary>
 	/// Shared join emission: detects field collisions, emits EVAL to preserve outer values,
-	/// emits LOOKUP JOIN, and processes the result selector projection.
+	/// emits LOOKUP JOIN, and processes the result selector projection. Every LOOKUP JOIN of a
+	/// query is emitted by this class, which also says whether the rows after it are still the
+	/// documents _source holds: they are where the result selector returns the outer side as it
+	/// is, and are not where it returns the lookup side or builds something from the two.
 	/// </summary>
 	public void EmitJoin(
 		string lookupIndex,
@@ -67,6 +70,16 @@ internal sealed class JoinTranslator(EsqlTranslationContext context, ProjectionC
 
 		// the rows are what the selector built, not the documents _source holds; raised after the translation,
 		// since within the selector the outer side is still the document
+		_context.HasProjected = true;
+	}
+
+	/// <summary>
+	/// The left outer join pattern, GroupJoin + SelectMany, whose result is the lookup side, or the pair the GroupJoin
+	/// built: the join has no projection, and the rows are not the documents _source holds.
+	/// </summary>
+	public void EmitJoinWithoutProjection(string lookupIndex, string onCondition)
+	{
+		_context.Commands.Add(new LookupJoinCommand(lookupIndex, onCondition));
 		_context.HasProjected = true;
 	}
 

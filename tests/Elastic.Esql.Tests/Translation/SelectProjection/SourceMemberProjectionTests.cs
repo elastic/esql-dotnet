@@ -452,6 +452,23 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void AsDocuments_AfterALeftOuterJoinThatReturnsTheLookupSide_ThrowsNotSupported()
+	{
+		// GroupJoin + SelectMany, whose result is the lookup side: _source holds the outer document
+		var lookup = CreateQuery<LanguageLookup>().From("languages_lookup");
+		var query = (
+			from outer in CreateQuery<LogEntry>().From("employees", MetadataField.Source)
+			join inner in lookup on outer.StatusCode equals inner.LanguageCode into ps
+			from inner in ps.DefaultIfEmpty()
+			select inner
+		).AsDocuments();
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*a projection or a join before it has already replaced*");
+	}
+
+	[Test]
 	public void AsDocuments_AfterAJoinThatProjects_ThrowsNotSupported()
 	{
 		var query = CreateQuery<LogEntry>()
