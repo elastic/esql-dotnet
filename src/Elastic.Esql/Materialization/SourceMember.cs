@@ -17,11 +17,14 @@ namespace Elastic.Esql.Materialization;
 /// inside the document rather than to a column.
 /// </summary>
 /// <param name="Name">The member's JSON name in the result row; empty for the whole row.</param>
-/// <param name="Path">The JSON property names leading to the value inside <c>_source</c>, one per level; empty when the document is the row.</param>
+/// <param name="Path">The JSON property names leading to the value inside <c>_source</c>, one per level; empty for the whole document.</param>
 internal sealed record SourceMember(string Name, IReadOnlyList<string> Path)
 {
 	/// <summary>The member's ES|QL column name in the result, which later operators would refer to.</summary>
 	public string Column { get; init; } = Name;
+
+	/// <summary>True when the document is the row itself, rather than the value of one of its members.</summary>
+	public bool IsTheRow => Name.Length == 0;
 
 	/// <summary>A key that tells two declarations apart, for caching what is built from them.</summary>
 	public static string Signature(IReadOnlyList<SourceMember> members) =>
@@ -42,6 +45,9 @@ internal sealed class SourceReadPlan
 
 	/// <summary>The declared members, by the path of each inside the document.</summary>
 	public SourcePathNode Members { get; } = new(string.Empty);
+
+	/// <summary>The members that take the whole document as their value, beside the row's own.</summary>
+	public List<SourceBinding> DocumentMembers { get; } = [];
 
 	/// <summary>Whether property names match without regard to case, as the serializer options say.</summary>
 	public bool IgnoreCase { get; init; }

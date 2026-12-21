@@ -50,6 +50,7 @@ namespace Elastic.Esql.Tests;
 [JsonSerializable(typeof(AddressModel))]
 [JsonSerializable(typeof(SourcedOrder))]
 [JsonSerializable(typeof(SourcedOrderDto))]
+[JsonSerializable(typeof(SourcedDocumentDto))]
 [JsonSerializable(typeof(SimpleDocument))]
 [JsonSerializable(typeof(MetricDocument))]
 [JsonSerializable(typeof(EventDocument))]
@@ -1182,6 +1183,18 @@ public class SourcedOrder
 	public string? NoteText { get; set; }
 
 	public JsonArray? Tags { get; set; }
+}
+
+/// <summary>A projection of an order that takes the whole document into a member, as a <c>JsonObject</c> or typed.</summary>
+public class SourcedDocumentDto
+{
+	public string Reference { get; set; } = string.Empty;
+
+	public JsonObject? Document { get; set; }
+
+	public SourcedOrder? Order { get; set; }
+
+	public List<SourcedLine> Lines { get; set; } = [];
 }
 
 /// <summary>The projection of an order, with members read from the columns or from <c>_source</c>.</summary>

@@ -480,7 +480,7 @@ Two limits come from `_source` itself:
 - `_source` keeps the keys as they were indexed. A document indexed as `{"shipping.lines": [...]}` fills the columns `shipping.lines.sku` and `shipping.lines.qty`, but the reader looks for `shipping` and then `lines` inside it, so `SourceAs(o.Shipping.Lines)` stays empty and `AsDocuments()` leaves `Shipping` null.
 - On an index with [synthetic `_source`](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/mapping-source-field), the document is rebuilt from the indexed values, and arrays of objects are moved to the leaves: `{"foo":[{"bar":1},{"bar":2}]}` comes back as `{"foo":{"bar":[1,2]}}`. There the pairing within a list is lost in `_source` too.
 
-`EsqlMetadata.Source` itself is a property and stays the whole document as a `JsonObject`; the member form is an overload of `SourceAs`. In a projection, the property requests `METADATA _source` as `SourceAs` does.
+`EsqlMetadata.Source` itself is a property and stays the whole document as a `JsonObject`; the member form is an overload of `SourceAs`. In a projection, the property requests `METADATA _source` as `SourceAs` does. Beside a member read with `SourceAs(o.Member)`, the property and `SourceAs<T>()` fill their member from the same `_source` column, so like that member they have no column of their own.
 
 Reading `_source` costs the size of the document per row. Where the pairing within a list is not needed, a columnar model answers without it: keep the fields as parallel lists (`List<string> Skus`, `List<int> Quantities`), or store the list as a JSON string in a keyword field and deserialize it with a `JsonConverter` on the property.
 

@@ -640,7 +640,44 @@ public class SourceMemberProjectionTests : EsqlTestBase
 			.Select(o => new { Lines = EsqlMetadata.SourceAs(o.Lines), Doc = EsqlMetadata.Source })
 			.ToString();
 
-		_ = sourceFirst.Should().StartWith("FROM orders METADATA _source");
-		_ = memberFirst.Should().StartWith("FROM orders METADATA _source");
+		// _source stays one column, which the reader reads both members from: EVAL does not take a _source
+		const string expected = """
+            FROM orders METADATA _source
+            | KEEP _source
+            """;
+		_ = sourceFirst.Should().Be(expected.NativeLineEndings());
+		_ = memberFirst.Should().Be(expected.NativeLineEndings());
+	}
+
+	[Test]
+	public void Select_TheTypedDocumentBesideAMemberFromTheDocument_KeepsSourceOnce()
+	{
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedDocumentDto
+			{
+				Reference = o.Reference,
+				Order = EsqlMetadata.SourceAs<SourcedOrder>(),
+				Lines = EsqlMetadata.SourceAs(o.Lines)
+			})
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | KEEP reference, _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
+	public void Select_TheDocumentInANestedObjectBesideAMemberFromTheDocument_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new { Inner = new { Doc = EsqlMetadata.Source }, Lines = EsqlMetadata.SourceAs(o.Lines) });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("The document fills a member of the result row itself*");
 	}
 }

@@ -369,7 +369,8 @@ internal sealed partial class EsqlResponseReader
 
 	/// <summary>
 	/// Writes the declared members from the <c>_source</c> document the reader is positioned on, in one pass
-	/// over the document, or every property of the document when the document is the row. Each value is
+	/// over the document, or every property of the document when the document is the row. A member that takes
+	/// the whole document has the document as its value, and the document is then read once per use. Each value is
 	/// shaped by the contract of the member it fills, at every depth: a single value where the contract has a
 	/// collection is written as a list of one, and a null under a property the contract declares is left out,
 	/// so the property keeps its initializer. A member the document does not hold is left out too.
@@ -380,12 +381,44 @@ internal sealed partial class EsqlResponseReader
 		in ReadOnlySequence<byte> source,
 		SourceReadPlan plan,
 		PooledBufferWriter row,
-		ref bool needsComma) =>
-		reader.TokenType != JsonTokenType.StartObject
-			? reader.TrySkip()
-			: plan.IsWholeRow
-				? TryWriteShapedProperties(ref reader, source, plan.Row, plan, row, ref needsComma)
-				: TryWriteSourceLevel(ref reader, source, plan.Members, plan, row, ref needsComma);
+		ref bool needsComma)
+	{
+		if (reader.TokenType != JsonTokenType.StartObject)
+			return reader.TrySkip();
+
+		if (plan.IsWholeRow)
+			return TryWriteShapedProperties(ref reader, source, plan.Row, plan, row, ref needsComma);
+
+		if (plan.DocumentMembers.Count == 0)
+			return TryWriteSourceLevel(ref reader, source, plan.Members, plan, row, ref needsComma);
+
+		// the document fills members whole as well as the members at paths inside it: it is read once per use
+		var start = reader.TokenStartIndex;
+		if (!reader.TrySkip())
+			return false;
+		var document = source.Slice(start, reader.BytesConsumed - start);
+
+		foreach (var binding in plan.DocumentMembers)
+		{
+			if (needsComma)
+				row.Write((byte)',');
+			needsComma = true;
+
+			row.Write(binding.PrefixBytes);
+			var documentReader = new Utf8JsonReader(document);
+			if (!documentReader.Read() || !TryWriteShapedValue(ref documentReader, document, binding.Shape, plan, row))
+				throw new JsonException("The _source column holds an incomplete document.");
+		}
+
+		if (plan.Members.Children.Count > 0)
+		{
+			var documentReader = new Utf8JsonReader(document);
+			if (!documentReader.Read() || !TryWriteSourceLevel(ref documentReader, document, plan.Members, plan, row, ref needsComma))
+				throw new JsonException("The _source column holds an incomplete document.");
+		}
+
+		return true;
+	}
 
 	/// <summary>
 	/// Walks one object of the document along the declared paths: a property that is the end of a path is

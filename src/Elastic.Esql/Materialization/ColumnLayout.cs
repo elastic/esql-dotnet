@@ -227,7 +227,7 @@ internal sealed class ColumnLayout
 		if (leaf is null)
 			return;
 
-		var wholeRow = sourceMembers.Any(member => member.Path.Count == 0);
+		var wholeRow = sourceMembers.Any(member => member.IsTheRow);
 		var plan = new SourceReadPlan
 		{
 			IsWholeRow = wholeRow,
@@ -239,11 +239,18 @@ internal sealed class ColumnLayout
 		{
 			foreach (var member in sourceMembers)
 			{
+				var binding = new SourceBinding(BuildPrefixBytes(member.Name), MemberShape(plan, typeInfo, member.Name));
+				if (member.Path.Count == 0)
+				{
+					plan.DocumentMembers.Add(binding);
+					continue;
+				}
+
 				var node = plan.Members;
 				foreach (var segment in member.Path)
 					node = node.Child(segment);
 
-				node.Bindings.Add(new SourceBinding(BuildPrefixBytes(member.Name), MemberShape(plan, typeInfo, member.Name)));
+				node.Bindings.Add(binding);
 			}
 		}
 

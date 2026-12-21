@@ -331,7 +331,7 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 
 			// When the document is the row, the metadata columns would be members of a row that is the document
 			// alone, as for a single value.
-			var documentIsTheRow = Context.SourceMembers is [{ Path.Count: 0 }];
+			var documentIsTheRow = Context.SourceMembers is [{ IsTheRow: true }];
 			ProjectionEmitter.Emit(result, retainMetadata: kind == ScalarSelectorKind.None && !documentIsTheRow);
 		}
 	}
@@ -369,7 +369,7 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 					$"'{methodName}' after a projection that reads members with {sourceAs} is not supported. Apply it before the projection.");
 		}
 
-		var wholeRow = Context.SourceMembers.Any(member => member.Path.Count == 0);
+		var wholeRow = Context.SourceMembers.Any(member => member.IsTheRow);
 		var columns = new HashSet<string>(Context.SourceMembers.Select(member => member.Column), StringComparer.Ordinal);
 
 		foreach (var argument in node.Arguments.Skip(1))
