@@ -47,8 +47,10 @@ internal sealed class ForkFuseTranslator(EsqlQueryProvider provider, EsqlTransla
 		var branches = new List<ForkBranch>(branchesArray.Length);
 		var inheritedMetadata = _context.ActiveMetadata;
 
-		// the rows after the FORK are those of its branches: a member that holds the whole document in one of them holds it
+		// the rows after the FORK are those of its branches: a member that holds the whole document in one of them holds it,
+		// and a metadata field is in them while one branch still holds it, not renamed or left out by its projection
 		List<DocumentPath> membersHoldingTheDocument = [];
+		var metadataAfterTheFork = MetadataField.None;
 
 		for (var i = 0; i < branchesArray.Length; i++)
 		{
@@ -61,11 +63,13 @@ internal sealed class ForkFuseTranslator(EsqlQueryProvider provider, EsqlTransla
 				throw new NotSupportedException($"Fork branch {i + 1} produced no commands.");
 
 			membersHoldingTheDocument.AddRange(branchContext.MembersHoldingTheDocument);
+			metadataAfterTheFork |= branchContext.ActiveMetadata;
 			branches.Add(branch);
 		}
 
 		_context.MembersHoldingTheDocument.Clear();
 		_context.MembersHoldingTheDocument.AddRange(membersHoldingTheDocument);
+		_context.ActiveMetadata = metadataAfterTheFork;
 
 		_context.Commands.Add(new ForkCommand(branches));
 		_context.ForkActive = true;

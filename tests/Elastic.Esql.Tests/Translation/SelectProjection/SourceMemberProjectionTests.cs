@@ -921,6 +921,41 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_AfterAForkWhoseBranchesRenamedTheDocument_KeepsNoSource()
+	{
+		// renamed to order in every branch, _source is no column after the FORK: kept again, Elasticsearch answers Unknown column
+		var esql = CreateQuery<SourcedDocumentDto>()
+			.From("orders", MetadataField.Source)
+			.Fork(
+				b => b.Where(d => d.Reference == "a").Select(d => new SourcedDocumentDto { Reference = d.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() }),
+				b => b.Where(d => d.Reference == "b").Select(d => new SourcedDocumentDto { Reference = d.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() }))
+			.Select(d => new { d.Reference })
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | FORK (WHERE reference == "a" | RENAME _source AS order | KEEP reference, order) (WHERE reference == "b" | RENAME _source AS order | KEEP reference, order)
+            | KEEP reference, _fork
+            """.NativeLineEndings());
+	}
+
+	[Test]
+	public void Select_AfterAForkWithABranchThatKeepsTheDocument_KeepsSource()
+	{
+		// one branch still holds _source, so the rows after the FORK do
+		var esql = CreateQuery<SourcedDocumentDto>()
+			.From("orders", MetadataField.Source)
+			.Fork(
+				b => b.Where(d => d.Reference == "a").Select(d => new SourcedDocumentDto { Reference = d.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() }),
+				b => b.Where(d => d.Reference == "b"))
+			.Select(d => new { d.Reference })
+			.ToString();
+
+		_ = esql.Should().EndWith("| KEEP reference, _source, _fork".NativeLineEndings());
+	}
+
+	[Test]
 	public void Where_InsideTheDocumentAfterAnIdentitySelect_ThrowsNotSupported()
 	{
 		var query = CreateQuery<SourcedOrder>()

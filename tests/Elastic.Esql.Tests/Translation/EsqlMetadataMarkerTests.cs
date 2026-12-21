@@ -88,6 +88,20 @@ public class EsqlMetadataMarkerTests : EsqlTestBase
 	}
 
 	[Test]
+	public void EsqlMetadata_RenamedInEveryForkBranch_IsNotKeptAfterTheFork()
+	{
+		var esql = CreateQuery<LogEntry>()
+			.From("books", MetadataField.Id)
+			.Fork(
+				b => b.Where(l => l.StatusCode > 1).Select(l => new LogEntry { Message = EsqlMetadata.Id, StatusCode = l.StatusCode }),
+				b => b.Where(l => l.StatusCode <= 1).Select(l => new LogEntry { Message = EsqlMetadata.Id, StatusCode = l.StatusCode }))
+			.Select(l => new { l.StatusCode })
+			.ToString();
+
+		_ = esql.Should().EndWith("| KEEP statusCode, _fork".NativeLineEndings());
+	}
+
+	[Test]
 	public void EsqlMetadata_AfterAProjectionThatRenamedIt_ThrowsHelpfulError()
 	{
 		var act = () => CreateQuery<LogEntry>()

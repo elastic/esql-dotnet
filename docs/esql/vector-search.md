@@ -249,7 +249,7 @@ FROM logs-* METADATA _id, _score
 | KEEP message, _id, _score
 ```
 
-A field the projection renames is no longer a column under its own name: no later projection keeps it again, and a later `EsqlMetadata.X` that reads it is refused. Read it in that projection.
+A field the projection renames is no longer a column under its own name: no later projection keeps it again, and a later `EsqlMetadata.X` that reads it is refused. Read it in that projection. After a `Fork`, a field stays while one of its branches still holds it.
 
 Metadata is **cleared** by aggregations (`Sum`, `Count`, `GroupBy`-driven `STATS`, etc.) -- mirroring ES|QL semantics where metadata is no longer accessible after `STATS`.
 
