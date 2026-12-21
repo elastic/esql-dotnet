@@ -76,6 +76,23 @@ public class ChainedSelectTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_IdentityThroughAsAfterAWhere_KeepsEveryColumn()
+	{
+		// as to a type the row already is hands it back as a cast does: translated, it was a KEEP of the metadata alone
+		var esql = CreateQuery<LogEntry>()
+			.From("logs-*", MetadataField.Id)
+			.Where(l => l.StatusCode > 1)
+			.Select(l => l as object)
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+			FROM logs-* METADATA _id
+			| WHERE statusCode > 1
+			""".NativeLineEndings());
+	}
+
+	[Test]
 	public void Select_TheRowConvertedByAnOperator_ThrowsNotSupported()
 	{
 		// the operator computes Quantity + 1: taken for an identity, the Select handed back the column, 300 for 301
@@ -259,6 +276,35 @@ public class ChainedSelectTests : EsqlTestBase
 
 		_ = act.Should().Throw<NotSupportedException>()
 			.WithMessage("A Select that converts ConvertibleUnit to Double can change the value*");
+	}
+
+	[Test]
+	public void Select_TheRowHandedBackThroughAsThenConvertedByAnOperator_ThrowsNotSupported()
+	{
+		var act = () => CreateQuery<DerivedQuantity>()
+			.From("amounts")
+			.Keep("quantity")
+			.Select(q => q as ConvertibleQuantity)
+			.Take(1)
+			.Select(q => (double)q)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts ConvertibleQuantity to Double can change the value*");
+	}
+
+	[Test]
+	public void Select_AnObjectBuiltUnderAsConvertedByAnOperator_ThrowsNotSupported()
+	{
+		var act = () => CreateQuery<ConvertibleQuantity>()
+			.From("amounts")
+			.Select(q => new DerivedQuantity { Quantity = q.Quantity } as ConvertibleQuantity)
+			.Take(1)
+			.Select(q => (double)q)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts ConvertibleQuantity to Double can change the value*");
 	}
 
 	[Test]

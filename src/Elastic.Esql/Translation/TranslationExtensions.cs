@@ -71,13 +71,13 @@ internal static class TranslationExtensions
 	}
 
 	/// <summary>
-	/// The expression without the conversions that hand its value on as it is: a cast with no operator to a type the value
-	/// already is, such as <c>object</c>, a base type or its own nullable form. A numeric conversion, or one an operator
-	/// defines, stays.
+	/// The expression without the conversions that hand its value on as it is: a cast with no operator, or an <c>as</c>, to
+	/// a type the value already is, such as <c>object</c>, a base type or its own nullable form. A numeric conversion, or
+	/// one an operator defines, stays.
 	/// </summary>
 	public static Expression WithoutConversionsThatKeepTheValue(this Expression expression)
 	{
-		while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } conversion
+		while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs, Method: null } conversion
 			&& (conversion.Type.IsAssignableFrom(conversion.Operand.Type) || Nullable.GetUnderlyingType(conversion.Type) == conversion.Operand.Type))
 			expression = conversion.Operand;
 

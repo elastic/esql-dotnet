@@ -418,7 +418,7 @@ query
 // | KEEP message
 ```
 
-A `Select(x => x)` that hands the row back as it is projects nothing, wherever it stands: merged with the `Select` before it, or after a `Take`, a `Where` or any other operator, the rows stay as they were. So does one that converts the row only to a type it already is, such as `object`; a conversion that can change the value is refused as in any other `Select`, and so is one that an operator of the row's type defines when the rows are objects: the documents of the `FROM`, or those a projection builds or reads from `_source`. On rows that hold a single value, as after `Select(o => o.Quantity)`, the operator converts that value.
+A `Select(x => x)` that hands the row back as it is projects nothing, wherever it stands: merged with the `Select` before it, or after a `Take`, a `Where` or any other operator, the rows stay as they were. So does one that converts the row only to a type it already is, such as `object`, with a cast or with `as`; a conversion that can change the value is refused as in any other `Select`, and so is one that an operator of the row's type defines when the rows are objects: the documents of the `FROM`, or those a projection builds or reads from `_source`. On rows that hold a single value, as after `Select(o => o.Quantity)`, the operator converts that value.
 
 ### Null-guarded nested projections
 

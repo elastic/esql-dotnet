@@ -513,7 +513,7 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 	}
 
 	/// <summary>
-	/// A selector that returns its parameter, possibly through a conversion to a type the row already is, such as
+	/// A selector that returns its parameter, possibly through a cast or an <c>as</c> to a type the row already is, such as
 	/// <c>object</c>, a base type or its own nullable form. A conversion that can change the value, as a numeric one or one
 	/// an operator defines, makes the selector a projection of its own, which is checked and translated as such.
 	/// </summary>
