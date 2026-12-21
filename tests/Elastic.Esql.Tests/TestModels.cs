@@ -55,6 +55,7 @@ namespace Elastic.Esql.Tests;
 [JsonSerializable(typeof(ConvertibleQuantity))]
 [JsonSerializable(typeof(WeightedOrder))]
 [JsonSerializable(typeof(ConvertibleUnit))]
+[JsonSerializable(typeof(ForkedOrder))]
 [JsonSerializable(typeof(SourcedGroupedOrder))]
 [JsonSerializable(typeof(Dictionary<string, List<SourcedLine>>))]
 [JsonSerializable(typeof(SimpleDocument))]
@@ -1224,6 +1225,16 @@ public class ConvertibleQuantity
 	public static explicit operator double(ConvertibleQuantity quantity) => quantity.Quantity + 1.5;
 
 	public static explicit operator SourcedLine(ConvertibleQuantity quantity) => new() { Qty = quantity.Quantity + 7 };
+}
+
+/// <summary>The rows of the branches of a FORK: two columns, and a member that can take the whole document.</summary>
+public class ForkedOrder
+{
+	public string Reference { get; set; } = string.Empty;
+
+	public double Total { get; set; }
+
+	public SourcedOrder? Order { get; set; }
 }
 
 /// <summary>A row that is a struct, with a conversion of its own.</summary>

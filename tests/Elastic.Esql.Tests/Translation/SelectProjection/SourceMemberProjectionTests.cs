@@ -977,18 +977,110 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
-	public void Select_AfterAForkWithABranchThatKeepsTheDocument_KeepsSource()
+	public void Fork_BranchesThatHoldTheDocumentDifferently_ThrowsNotSupported()
 	{
-		// one branch still holds _source, so the rows after the FORK do
-		var esql = CreateQuery<SourcedDocumentDto>()
+		// one branch renames _source into order, the other keeps it: Elasticsearch fills each with null in the other branch,
+		// which it cannot do for a _source, and refuses the query
+		var query = CreateQuery<SourcedDocumentDto>()
 			.From("orders", MetadataField.Source)
 			.Fork(
 				b => b.Where(d => d.Reference == "a").Select(d => new SourcedDocumentDto { Reference = d.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() }),
 				b => b.Where(d => d.Reference == "b"))
-			.Select(d => new { d.Reference })
+			.Select(d => new { d.Reference });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("The branches of this FORK hold the document in different columns (fork1: order; fork2: _source)*");
+	}
+
+	[Test]
+	public void Fork_BranchesThatLeaveOutTheDocument_KeepThem()
+	{
+		// the KEEP after the projection leaves order out: neither branch holds the document
+		var esql = CreateQuery<ForkedOrder>()
+			.From("orders", MetadataField.Source)
+			.Fork(
+				b => b.Select(o => new ForkedOrder { Reference = o.Reference, Total = o.Total, Order = EsqlMetadata.SourceAs<SourcedOrder>() })
+					.Keep(o => o.Total, o => o.Reference),
+				b => b.Keep(o => o.Total, o => o.Reference))
 			.ToString();
 
-		_ = esql.Should().EndWith("| KEEP reference, _source, _fork".NativeLineEndings());
+		_ = esql.Should().Contain("| FORK (RENAME _source AS order | KEEP reference, total, order | KEEP total, reference) (KEEP total, reference)");
+	}
+
+	[Test]
+	public void Fork_ABranchThatLeavesOutTheDocumentTheOtherHolds_ThrowsNotSupported()
+	{
+		var query = CreateQuery<ForkedOrder>()
+			.From("orders", MetadataField.Source)
+			.Fork(
+				b => b.Select(o => new ForkedOrder { Reference = o.Reference, Total = o.Total, Order = EsqlMetadata.SourceAs<SourcedOrder>() })
+					.Keep(o => o.Total, o => o.Reference),
+				b => b.Select(o => new ForkedOrder { Reference = o.Reference, Total = o.Total, Order = EsqlMetadata.SourceAs<SourcedOrder>() }));
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("The branches of this FORK hold the document in different columns (fork1: none; fork2: order)*");
+	}
+
+	[Test]
+	public void Fork_AfterTheDocumentIsDropped_KeepsTheBranches()
+	{
+		var esql = CreateQuery<ForkedOrder>()
+			.From("orders", MetadataField.Source)
+			.Drop("_source")
+			.Fork(b => b.Take(1), b => b.Keep(o => o.Total, o => o.Reference))
+			.ToString();
+
+		_ = esql.Should().Contain("| DROP _source").And.Contain("| FORK (LIMIT 1) (KEEP total, reference)");
+	}
+
+	[Test]
+	public void Fork_ARawBranchThatRenamesTheDocumentAsTheOtherDoes_KeepsIt()
+	{
+		var esql = CreateQuery<SourcedDocumentDto>()
+			.From("orders", MetadataField.Source)
+			.Fork(
+				b => b.Select(d => new SourcedDocumentDto { Reference = d.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() }),
+				b => b.RawEsql("RENAME _source AS order | KEEP reference, order"))
+			.ToString();
+
+		_ = esql.Should().Contain("| FORK (RENAME _source AS order | KEEP reference, order) (RENAME _source AS order | KEEP reference, order)");
+	}
+
+	[Test]
+	public void Fork_AfterAProjectionThatRenamedTheDocument_ChecksTheBranches()
+	{
+		// order holds the document before the FORK: one branch keeps it, the other leaves it out
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new SourcedDocumentDto { Reference = o.Reference, Order = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.Fork(b => b.Where(d => d.Reference == "a"), b => b.Keep(d => d.Reference, d => d.Lines));
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("The branches of this FORK hold the document in different columns (fork1: order; fork2: none)*");
+	}
+
+	[Test]
+	public void Fork_BranchesThatHoldTheDocumentInTheSameColumn_KeepIt()
+	{
+		// a member named _source is the _source column itself, which the other branch keeps as metadata
+		var esql = CreateQuery<SourcedDocumentDto>()
+			.From("orders", MetadataField.Source)
+			.Fork(
+				b => b.Select(d => new SourcedDocumentDto { Reference = d.Reference, Source = EsqlMetadata.Source }),
+				b => b.Select(d => new SourcedDocumentDto { Reference = d.Reference }))
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | FORK (KEEP reference, _source) (KEEP reference, _source)
+            """.NativeLineEndings());
 	}
 
 	[Test]

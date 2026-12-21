@@ -7,6 +7,7 @@ using System.Linq.Expressions;
 
 using Elastic.Esql.Core;
 using Elastic.Esql.Extensions;
+using Elastic.Esql.QueryModel;
 using Elastic.Esql.QueryModel.Commands;
 
 namespace Elastic.Esql.Translation;
@@ -51,6 +52,7 @@ internal sealed class ForkFuseTranslator(EsqlQueryProvider provider, EsqlTransla
 		// and a metadata field is in them while one branch still holds it, not renamed or left out by its projection
 		List<DocumentPath> membersHoldingTheDocument = [];
 		var metadataAfterTheFork = MetadataField.None;
+		List<List<QueryCommand>> commandsOfTheBranches = [];
 
 		for (var i = 0; i < branchesArray.Length; i++)
 		{
@@ -64,8 +66,13 @@ internal sealed class ForkFuseTranslator(EsqlQueryProvider provider, EsqlTransla
 
 			membersHoldingTheDocument.AddRange(branchContext.MembersHoldingTheDocument);
 			metadataAfterTheFork |= branchContext.ActiveMetadata;
+			commandsOfTheBranches.Add([.. branchContext.Commands]);
 			branches.Add(branch);
 		}
+
+		// without a FROM yet, an interceptor adds it, with _source when the query reads it
+		string[] withoutAFrom = (inheritedMetadata & MetadataField.Source) != 0 ? ["_source"] : [];
+		ThrowIfTheBranchesHoldTheDocumentInDifferentColumns(DocumentColumns.After(_context.Commands, withoutAFrom), commandsOfTheBranches);
 
 		_context.MembersHoldingTheDocument.Clear();
 		_context.MembersHoldingTheDocument.AddRange(membersHoldingTheDocument);
@@ -74,6 +81,37 @@ internal sealed class ForkFuseTranslator(EsqlQueryProvider provider, EsqlTransla
 		_context.Commands.Add(new ForkCommand(branches));
 		_context.ForkActive = true;
 		_lastForkBranchCount = branchesArray.Length;
+	}
+
+	/// <summary>
+	/// The FORK fills a column that one branch lacks with null, which Elasticsearch cannot do for a <c>_source</c>: the
+	/// columns that hold the document, <c>_source</c> itself or those it is renamed to, have to be the same at the end of
+	/// every branch. They are followed through the commands, from the pipeline before the FORK; when a command cannot be
+	/// read, as a raw fragment of another kind, nothing is refused.
+	/// </summary>
+	private static void ThrowIfTheBranchesHoldTheDocumentInDifferentColumns(HashSet<string>? before, List<List<QueryCommand>> branches)
+	{
+		if (before is null)
+			return;
+
+		var columns = new List<HashSet<string>>(branches.Count);
+		foreach (var commands in branches)
+		{
+			if (DocumentColumns.After(commands, before) is not { } held)
+				return;
+
+			columns.Add(held);
+		}
+
+		if (columns.TrueForAll(held => held.SetEquals(columns[0])))
+			return;
+
+		var described = columns.Select((held, i) =>
+			$"fork{i + 1}: {(held.Count == 0 ? "none" : string.Join(", ", held.OrderBy(column => column, StringComparer.Ordinal)))}");
+		throw new NotSupportedException(
+			$"The branches of this FORK hold the document in different columns ({string.Join("; ", described)}): "
+			+ "Elasticsearch fills a column that a branch lacks with null, which it cannot do for a _source. Take the document "
+			+ "into the same members in every branch, or keep _source in all of them.");
 	}
 
 	public void TranslateFuse(MethodCallExpression node)
