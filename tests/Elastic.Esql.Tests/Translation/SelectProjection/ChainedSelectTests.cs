@@ -2,6 +2,8 @@
 // Elasticsearch B.V licenses this file to you under the Apache 2.0 License.
 // See the LICENSE file in the project root for more information
 
+using System.Text.Json.Nodes;
+
 namespace Elastic.Esql.Tests.Translation.SelectProjection;
 
 public class ChainedSelectTests : EsqlTestBase
@@ -140,6 +142,95 @@ public class ChainedSelectTests : EsqlTestBase
 
 		_ = act.Should().Throw<NotSupportedException>()
 			.WithMessage("A Select that converts ConvertibleQuantity to Double can change the value*");
+	}
+
+	[Test]
+	public void Select_TheRowHandedBackAsItsBaseTypeThenConvertedByAnOperator_ThrowsNotSupported()
+	{
+		// the cast to the base type hands the documents on as they are: the operator still computes Quantity + 1.5
+		var act = () => CreateQuery<DerivedQuantity>()
+			.From("amounts")
+			.Keep("quantity")
+			.Select(q => (ConvertibleQuantity)q)
+			.Take(1)
+			.Select(q => (double)q)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts ConvertibleQuantity to Double can change the value*");
+	}
+
+	[Test]
+	public void Select_TheRowConvertedByAnOperatorRightAfterACastToItsBaseType_ThrowsNotSupported()
+	{
+		var act = () => CreateQuery<DerivedQuantity>()
+			.From("amounts")
+			.Select(q => (ConvertibleQuantity)q)
+			.Select(q => (double)q)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts ConvertibleQuantity to Double can change the value*");
+	}
+
+	[Test]
+	public void Select_TheRowHandedBackAsObjectThenConvertedByAnOperator_ThrowsNotSupported()
+	{
+		var act = () => CreateQuery<ConvertibleQuantity>()
+			.From("amounts")
+			.Keep("quantity")
+			.Select(q => (object)q)
+			.Take(1)
+			.Select(o => (double)(ConvertibleQuantity)o)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts ConvertibleQuantity to Double can change the value*");
+	}
+
+	[Test]
+	public void Select_AStructRowHandedBackAsNullableThenConvertedByAnOperator_ThrowsNotSupported()
+	{
+		var act = () => CreateQuery<ConvertibleUnit>()
+			.From("units")
+			.Keep("quantity")
+			.Select(u => (ConvertibleUnit?)u)
+			.Take(1)
+			.Select(u => (double)(ConvertibleUnit)u!)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts ConvertibleUnit to Double can change the value*");
+	}
+
+	[Test]
+	public void Select_TheRowHandedBackAsItsBaseTypeThenConvertedToAnotherTypeByAnOperator_ThrowsNotSupported()
+	{
+		var act = () => CreateQuery<DerivedQuantity>()
+			.From("amounts")
+			.Keep("quantity")
+			.Select(q => (ConvertibleQuantity)q)
+			.Take(1)
+			.Select(q => (SourcedLine)q)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts ConvertibleQuantity to SourcedLine can change the value*");
+	}
+
+	[Test]
+	public void Select_AValueHandedBackAsObjectThenConvertedByAnOperator_ReadsTheValue()
+	{
+		// the rows hold the value the first Select read, through the cast to object as well: the operator converts that value
+		var act = () => CreateQuery<WeightedOrder>()
+			.From("orders")
+			.Select(o => o.Weight)
+			.Select(w => (object)w!)
+			.Take(1)
+			.Select(w => (double)(JsonNode)w)
+			.ToString();
+
+		_ = act.Should().NotThrow();
 	}
 
 	[Test]

@@ -973,8 +973,9 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 	/// <summary>
 	/// Whether the rows a Select reads are objects, members and all: the documents of the <c>FROM</c>, or what a projection
 	/// that builds an object, or takes the whole document, made of them, through the operators that hand the rows on as
-	/// they are. Rows that a Select of a single value made, as <c>Select(q =&gt; q.Quantity)</c>, hold that value, whatever
-	/// its type; rows of any other kind, as those of a join or of a raw fragment, are not judged.
+	/// they are, a Select that hands the row back as another type it already is included. Rows that a Select of a single
+	/// value made, as <c>Select(q =&gt; q.Quantity)</c>, hold that value, whatever its type; rows of any other kind, as
+	/// those of a join or of a raw fragment, are not judged.
 	/// </summary>
 	private static bool RowsAreObjects(Expression source)
 	{
@@ -991,12 +992,12 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 		};
 	}
 
-	// an operator whose rows are those of its source: the same element type, and no selector of its own but the identity
+	// an operator whose rows are those of its source: a Select that hands the row back, whatever type it declares it as,
+	// such as object or a base type, or any other operator that keeps the type of the rows
 	private static bool HandsTheRowsOn(MethodCallExpression call) =>
-		ResolveQueryableElementType(call.Type) is { } element
-		&& element == ResolveQueryableElementType(call.Arguments[0].Type)
-		&& (call.Method.Name != nameof(Queryable.Select)
-			|| (call.Arguments is [_, UnaryExpression { Operand: LambdaExpression selector }] && IsIdentitySelector(selector)));
+		call.Method.Name == nameof(Queryable.Select)
+			? call.Arguments is [_, UnaryExpression { Operand: LambdaExpression selector }] && IsIdentitySelector(selector)
+			: ResolveQueryableElementType(call.Type) is { } element && element == ResolveQueryableElementType(call.Arguments[0].Type);
 
 	private void VisitLookupJoin(MethodCallExpression node)
 	{
