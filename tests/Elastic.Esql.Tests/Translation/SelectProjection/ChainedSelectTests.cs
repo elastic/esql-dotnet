@@ -115,6 +115,34 @@ public class ChainedSelectTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_AValueSelectedBeforeConvertedByAnOperator_ReadsTheValue()
+	{
+		// the rows hold the value the first Select read, not an object: the operator converts that value, as it would merged
+		var act = () => CreateQuery<WeightedOrder>()
+			.From("orders")
+			.Select(o => o.Weight)
+			.Take(1)
+			.Select(w => (double)w!)
+			.ToString();
+
+		_ = act.Should().NotThrow();
+	}
+
+	[Test]
+	public void Select_AnObjectAProjectionBuiltConvertedByAnOperator_ThrowsNotSupported()
+	{
+		var act = () => CreateQuery<ConvertibleQuantity>()
+			.From("amounts")
+			.Select(q => new ConvertibleQuantity { Quantity = q.Quantity })
+			.Take(1)
+			.Select(q => (double)q)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts ConvertibleQuantity to Double can change the value*");
+	}
+
+	[Test]
 	public void Select_TheRowConvertedToAnotherTypeByAnOperator_ThrowsNotSupported()
 	{
 		var act = () => CreateQuery<ConvertibleQuantity>()

@@ -314,7 +314,7 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 				return;
 
 			// A computed single value is projected into the result column, as the member of a one-member row.
-			ScalarSelectVisitor.ThrowIfConversionChangesTheValue(lambda);
+			ScalarSelectVisitor.ThrowIfConversionChangesTheValue(lambda, rowsAreObjects: RowsAreObjects(node.Arguments[0]));
 			var kind = ScalarSelectVisitor.Classify(lambda);
 			if (kind == ScalarSelectorKind.None)
 				ScalarSelectVisitor.ThrowIfComputedAsAnotherType(lambda);
@@ -969,6 +969,34 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 		var queryableType = TypeHelper.FindGenericType(typeof(IQueryable<>), returnType);
 		return queryableType?.GetGenericArguments()[0];
 	}
+
+	/// <summary>
+	/// Whether the rows a Select reads are objects, members and all: the documents of the <c>FROM</c>, or what a projection
+	/// that builds an object, or takes the whole document, made of them, through the operators that hand the rows on as
+	/// they are. Rows that a Select of a single value made, as <c>Select(q =&gt; q.Quantity)</c>, hold that value, whatever
+	/// its type; rows of any other kind, as those of a join or of a raw fragment, are not judged.
+	/// </summary>
+	private static bool RowsAreObjects(Expression source)
+	{
+		var current = source;
+		while (current is MethodCallExpression { Arguments.Count: > 0 } call && HandsTheRowsOn(call))
+			current = call.Arguments[0];
+
+		return current switch
+		{
+			ConstantExpression constant => ResolveQueryableElementType(constant.Type) is { } element && !TypeHelper.IsSingleValueType(element),
+			MethodCallExpression { Method.Name: nameof(Queryable.Select), Arguments: [_, UnaryExpression { Operand: LambdaExpression selector }] } =>
+				selector.Body is NewExpression or MemberInitExpression || selector.Body.IsSourceAsCall(),
+			_ => false
+		};
+	}
+
+	// an operator whose rows are those of its source: the same element type, and no selector of its own but the identity
+	private static bool HandsTheRowsOn(MethodCallExpression call) =>
+		ResolveQueryableElementType(call.Type) is { } element
+		&& element == ResolveQueryableElementType(call.Arguments[0].Type)
+		&& (call.Method.Name != nameof(Queryable.Select)
+			|| (call.Arguments is [_, UnaryExpression { Operand: LambdaExpression selector }] && IsIdentitySelector(selector)));
 
 	private void VisitLookupJoin(MethodCallExpression node)
 	{
