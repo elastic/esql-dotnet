@@ -97,10 +97,11 @@ internal sealed class SourcePathNode(string name)
 internal sealed record SourceBinding(byte[] PrefixBytes, SourceValueShape Shape);
 
 /// <summary>
-/// How a value read from <c>_source</c> is written for the type it fills. An object or collection contract is walked,
-/// so that the values inside it are shaped in turn: a null under a property the contract declares is left out, so the
-/// property keeps its initializer, and a single value where the contract has a collection is written as a list of one.
-/// Any other value is copied, and a single value is wrapped in a list where the columns would wrap it.
+/// How a value read from <c>_source</c> is written for the type it fills. An object, dictionary or collection contract is
+/// walked, so that the values inside it are shaped in turn: a null under a property the contract declares is left out, so
+/// the property keeps its initializer, each value of a dictionary is shaped by the dictionary's value type, and a single
+/// value where the contract has a collection is written as a list of one. Any other value is copied, and a single value is
+/// wrapped in a list where the columns would wrap it.
 /// </summary>
 internal sealed class SourceValueShape
 {
@@ -123,7 +124,7 @@ internal sealed class SourceValueShape
 	public static SourceValueShape Of(Type type, JsonConverter? converter, JsonSerializerOptions options)
 	{
 		var typeInfo = JsonMetadataManager.TryResolveTypeInfo(type, options);
-		return converter is null && typeInfo is { Kind: JsonTypeInfoKind.Object or JsonTypeInfoKind.Enumerable }
+		return converter is null && typeInfo is { Kind: JsonTypeInfoKind.Object or JsonTypeInfoKind.Dictionary or JsonTypeInfoKind.Enumerable }
 			? new SourceValueShape(typeInfo, wrapsSingleValue: false)
 			: new SourceValueShape(null, wrapsSingleValue: ColumnLayout.IsCollectionContract(type, typeInfo, converter, options));
 	}

@@ -459,6 +459,7 @@ orders.AsDocuments()
 A member is read at its path in the document, so a nested member such as `o.Shipping.Lines` works too. Each value is shaped by the member's type, at every depth:
 
 - a single value where the type has a list is read as a list of one;
+- the values of a dictionary are shaped by its value type, as the members of an object are by theirs;
 - a null, or a property the document does not hold, keeps the value the type initializes it with;
 - property names match as the serializer options say, with or without regard to case.
 

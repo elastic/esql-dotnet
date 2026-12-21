@@ -346,6 +346,28 @@ public class SourceMemberMaterializationTests
 		_ = sourceAs.ToJsonString().Should().Be(document);
 	}
 
+	private static EsqlQueryable<T> Rows<T>(string responseJson) =>
+		new(new EsqlQueryProvider(
+			new JsonSerializerOptions { TypeInfoResolver = EsqlTestMappingContext.Default, PropertyNamingPolicy = JsonNamingPolicy.CamelCase },
+			new CapturingQueryExecutor { ResponseJson = responseJson }
+		));
+
+	[Test]
+	public void Query_AListInADictionaryHeldAsASingleObject_BecomesAListOfOne()
+	{
+		var document = Rows<SourcedGroupedOrder>(Document("""{"reference":"A1","groups":{"sale":{"sku":"b","qty":2}}}"""))
+			.From("orders", MetadataField.Source)
+			.AsDocuments()
+			.ToList()[0];
+		var member = Rows<SourcedGroupedOrder>(Response("""{"groups":{"sale":{"sku":"b","qty":2}}}"""))
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedGroupedOrder { Reference = o.Reference, Groups = EsqlMetadata.SourceAs(o.Groups) })
+			.ToList()[0];
+
+		_ = Skus(document.Groups["sale"]).Should().Be("bx2");
+		_ = Skus(member.Groups["sale"]).Should().Be("bx2");
+	}
+
 	[Test]
 	public void Query_ABinaryMember_IsReadAsTheSerializerReadsIt()
 	{

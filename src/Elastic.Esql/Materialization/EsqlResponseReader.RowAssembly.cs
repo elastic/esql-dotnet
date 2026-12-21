@@ -531,9 +531,9 @@ internal sealed partial class EsqlResponseReader
 
 	/// <summary>
 	/// Writes the value the reader is positioned on, as <paramref name="shape"/> says: an object is walked against its
-	/// contract's properties, a collection's elements against the shape of its element, and a single value where the
-	/// contract has a collection is written as a list of one. Any other value is copied as the document holds it, and
-	/// wrapped in a list where the columns would wrap it.
+	/// contract's properties, the values of a dictionary and the elements of a collection against the shape of their type,
+	/// and a single value where the contract has a collection is written as a list of one. Any other value is copied as the
+	/// document holds it, and wrapped in a list where the columns would wrap it.
 	/// </summary>
 	private static bool TryWriteShapedValue(
 		ref Utf8JsonReader reader,
@@ -570,6 +570,9 @@ internal sealed partial class EsqlResponseReader
 			return true;
 		}
 
+		if (contract.Kind == JsonTypeInfoKind.Dictionary)
+			return TryWriteShapedDictionary(ref reader, source, contract, plan, row);
+
 		var element = plan.ElementOf(contract);
 		row.Write((byte)'[');
 		if (reader.TokenType != JsonTokenType.StartArray)
@@ -596,6 +599,50 @@ internal sealed partial class EsqlResponseReader
 		}
 
 		row.Write((byte)']');
+		return true;
+	}
+
+	/// <summary>
+	/// Writes the object the reader is positioned on for a dictionary contract: each key as the document writes it, and
+	/// each value shaped by the dictionary's value type. A value that is not an object is copied, for the serializer.
+	/// </summary>
+	private static bool TryWriteShapedDictionary(
+		ref Utf8JsonReader reader,
+		in ReadOnlySequence<byte> source,
+		JsonTypeInfo contract,
+		SourceReadPlan plan,
+		PooledBufferWriter row)
+	{
+		if (reader.TokenType != JsonTokenType.StartObject)
+			return TryCopyCurrentValue(ref reader, source, row);
+
+		var value = plan.ElementOf(contract);
+		row.Write((byte)'{');
+		var first = true;
+		while (true)
+		{
+			if (!reader.Read())
+				return false;
+			if (reader.TokenType == JsonTokenType.EndObject)
+				break;
+
+			if (!first)
+				row.Write((byte)',');
+			first = false;
+
+			// the key as the document writes it, escapes included
+			row.Write((byte)'"');
+			if (reader.HasValueSequence)
+				row.Write(reader.ValueSequence);
+			else
+				row.Write(reader.ValueSpan);
+			row.Write("\":"u8);
+
+			if (!reader.Read() || !TryWriteShapedValue(ref reader, source, value, plan, row))
+				return false;
+		}
+
+		row.Write((byte)'}');
 		return true;
 	}
 

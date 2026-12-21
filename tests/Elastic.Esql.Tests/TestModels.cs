@@ -51,6 +51,7 @@ namespace Elastic.Esql.Tests;
 [JsonSerializable(typeof(SourcedOrder))]
 [JsonSerializable(typeof(SourcedOrderDto))]
 [JsonSerializable(typeof(SourcedDocumentDto))]
+[JsonSerializable(typeof(SourcedGroupedOrder))]
 [JsonSerializable(typeof(SimpleDocument))]
 [JsonSerializable(typeof(MetricDocument))]
 [JsonSerializable(typeof(EventDocument))]
@@ -1183,6 +1184,14 @@ public class SourcedOrder
 	public string? NoteText { get; set; }
 
 	public JsonArray? Tags { get; set; }
+}
+
+/// <summary>An order whose lines are grouped by name: the values of a dictionary are shaped as the members of an object are.</summary>
+public class SourcedGroupedOrder
+{
+	public string Reference { get; set; } = string.Empty;
+
+	public Dictionary<string, List<SourcedLine>> Groups { get; set; } = [];
 }
 
 /// <summary>A projection of an order that takes the whole document into a member, as a <c>JsonObject</c> or typed.</summary>
