@@ -51,6 +51,7 @@ namespace Elastic.Esql.Tests;
 [JsonSerializable(typeof(SourcedOrder))]
 [JsonSerializable(typeof(SourcedOrderDto))]
 [JsonSerializable(typeof(SourcedDocumentDto))]
+[JsonSerializable(typeof(SourcedHitDto))]
 [JsonSerializable(typeof(SourcedGroupedOrder))]
 [JsonSerializable(typeof(Dictionary<string, List<SourcedLine>>))]
 [JsonSerializable(typeof(SimpleDocument))]
@@ -1208,6 +1209,20 @@ public class SourcedDocumentDto
 	public SourcedOrder? Order { get; set; }
 
 	public List<SourcedLine> Lines { get; set; } = [];
+}
+
+/// <summary>An object nested in a projection, holding the whole document in a member.</summary>
+public class SourcedHit
+{
+	public SourcedOrder? Order { get; set; }
+}
+
+/// <summary>A projection that takes the whole document into a member of an object nested in it.</summary>
+public class SourcedHitDto
+{
+	public string Reference { get; set; } = string.Empty;
+
+	public SourcedHit? Hit { get; set; }
 }
 
 /// <summary>The projection of an order, with members read from the columns or from <c>_source</c>.</summary>

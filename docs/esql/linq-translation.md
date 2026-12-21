@@ -465,7 +465,7 @@ A member is read at its path in the document, so a nested member such as `o.Ship
 - a null, or a property the document does not hold, keeps the value the type initializes it with;
 - property names match as the serializer options say, with or without regard to case.
 
-The whole document is shaped the same way, as the row with `AsDocuments()` or `SourceAs<T>()`, or as a member, as in `Order = EsqlMetadata.SourceAs<Order>()`.
+The whole document is shaped the same way, as the row with `AsDocuments()` or `SourceAs<T>()`, or as a member, as in `Order = EsqlMetadata.SourceAs<Order>()`, also of an object nested in the result, as in `Hit = new HitDto { Order = EsqlMetadata.SourceAs<Order>() }`.
 
 `SourceAs` fills a member of the result row itself. It is refused:
 

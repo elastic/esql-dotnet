@@ -263,21 +263,28 @@ internal sealed class ColumnLayout
 	/// <summary>
 	/// Shapes a copy of <c>_source</c> under the name of a member, as <c>RENAME _source AS document</c> gives one for a
 	/// member that takes the whole document, by the contract of that member, as the document read into the row is:
-	/// a single value where the contract has a list is read as a list of one. Returns true when it shapes one.
+	/// a single value where the contract has a list is read as a list of one. A member of an object nested in the row,
+	/// as <c>hit.document</c>, is shaped by the contract of that object, at any depth. Returns true when it shapes one.
 	/// </summary>
 	private static bool BindDocumentColumns(
-		ColumnNode root,
+		ColumnNode node,
 		ReadOnlySpan<EsqlResponseReader.ColumnInfo> columns,
 		JsonTypeInfo? typeInfo,
 		JsonSerializerOptions options)
 	{
-		if (typeInfo is null || root.Children is null)
+		if (typeInfo is null || node.Children is null)
 			return false;
 
 		var binds = false;
-		foreach (var leaf in root.Children)
+		foreach (var leaf in node.Children)
 		{
-			if (leaf.ColumnIndex < 0 || leaf.SourceRead is not null || columns[leaf.ColumnIndex].Type != "_source")
+			if (leaf.ColumnIndex < 0)
+			{
+				binds |= BindDocumentColumns(leaf, columns, FindNestedTypeInfo(typeInfo, leaf.PropertyName, options), options);
+				continue;
+			}
+
+			if (leaf.SourceRead is not null || columns[leaf.ColumnIndex].Type != "_source")
 				continue;
 
 			var plan = new SourceReadPlan { IgnoreCase = options.PropertyNameCaseInsensitive };

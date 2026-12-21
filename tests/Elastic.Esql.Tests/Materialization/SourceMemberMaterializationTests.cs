@@ -336,6 +336,21 @@ public class SourceMemberMaterializationTests
 	}
 
 	[Test]
+	public void Query_TheTypedDocumentIntoAMemberOfANestedObject_ShapesItAsAtTheTop()
+	{
+		// RENAME _source AS hit.order: the copy of _source under the nested object is shaped by the type of its member too
+		const string response = """{"columns":[{"name":"reference","type":"keyword"},{"name":"hit.order","type":"_source"}],"values":[["A1",{"reference":"A1","lines":{"sku":"a","qty":1}}]]}""";
+		var row = Orders(response)
+			.From("orders", MetadataField.Source)
+			.Select(o => new SourcedHitDto { Reference = o.Reference, Hit = new SourcedHit { Order = EsqlMetadata.SourceAs<SourcedOrder>() } })
+			.ToList()[0];
+
+		_ = row.Reference.Should().Be("A1");
+		_ = row.Hit!.Order!.Reference.Should().Be("A1");
+		_ = Skus(row.Hit.Order.Lines).Should().Be("ax1");
+	}
+
+	[Test]
 	public void Query_TheSourcePropertyAsTheRow_IsTheDocumentAsSourceAsIs()
 	{
 		const string document = """{"reference":"A1","total":10}""";
