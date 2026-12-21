@@ -790,6 +790,27 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_AfterATakeOfTheDocumentTakenIntoAMember_KeepsNoSource()
+	{
+		// renamed to document, _source is no longer a column: kept again, Elasticsearch answers Unknown column [_source]
+		var esql = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => new { o.Total, Document = EsqlMetadata.SourceAs<SourcedOrder>() })
+			.Take(1)
+			.Select(x => new { x.Total })
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM orders METADATA _source
+            | RENAME _source AS document
+            | KEEP total, document
+            | LIMIT 1
+            | KEEP total
+            """.NativeLineEndings());
+	}
+
+	[Test]
 	public void Where_InsideTheDocumentAfterAnIdentitySelect_ThrowsNotSupported()
 	{
 		var query = CreateQuery<SourcedOrder>()

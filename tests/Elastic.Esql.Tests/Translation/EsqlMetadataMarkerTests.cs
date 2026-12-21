@@ -67,6 +67,41 @@ public class EsqlMetadataMarkerTests : EsqlTestBase
 	}
 
 	[Test]
+	public void EsqlMetadata_RenamedByAProjection_IsNotKeptByTheNextOne()
+	{
+		// renamed to id, _id is no longer a column: kept again, Elasticsearch answers Unknown column [_id]
+		var esql = CreateQuery<LogEntry>()
+			.From("books", MetadataField.Id)
+			.Select(b => new { EsqlMetadata.Id, b.Message })
+			.Take(1)
+			.Select(x => new { x.Message })
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+			FROM books METADATA _id
+			| RENAME _id AS id
+			| KEEP message, id
+			| LIMIT 1
+			| KEEP message
+			""".NativeLineEndings());
+	}
+
+	[Test]
+	public void EsqlMetadata_AfterAProjectionThatRenamedIt_ThrowsHelpfulError()
+	{
+		var act = () => CreateQuery<LogEntry>()
+			.From("books", MetadataField.Id)
+			.Select(b => new { MyId = EsqlMetadata.Id, b.Message })
+			.Take(1)
+			.Where(_ => EsqlMetadata.Id == "a")
+			.ToString();
+
+		_ = act.Should().Throw<InvalidOperationException>()
+			.WithMessage("'EsqlMetadata.Id' was referenced after a projection that renames or leaves out _id*");
+	}
+
+	[Test]
 	public void EsqlMetadataFork_BeforeFork_ThrowsHelpfulError()
 	{
 		var act = () => CreateQuery<LogEntry>()

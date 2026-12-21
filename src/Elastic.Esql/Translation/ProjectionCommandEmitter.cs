@@ -70,7 +70,8 @@ internal sealed class ProjectionCommandEmitter(EsqlTranslationContext context)
 	/// <summary>
 	/// Appends active-metadata identifiers to <paramref name="keepFields"/> so they survive
 	/// the auto-emitted KEEP. Metadata fields whose underscore-prefixed name was used as a
-	/// rename source in the projection are skipped (they've been consumed by the projection).
+	/// rename source in the projection are skipped (they've been consumed by the projection),
+	/// and dropped from the context: the KEEP leaves them out, so no later projection may keep them again.
 	/// </summary>
 	private void AppendRetainedMetadataNames(List<string> keepFields, SelectProjectionVisitor.ProjectionResult result)
 	{
@@ -81,10 +82,14 @@ internal sealed class ProjectionCommandEmitter(EsqlTranslationContext context)
 		foreach (var (source, _) in result.RenameFields)
 			_ = consumed.Add(source);
 
+		var renamed = MetadataField.None;
 		foreach (var name in MetadataFieldHelper.EnumerateNames(_context.ActiveMetadata))
 		{
 			if (consumed.Contains(name))
+			{
+				renamed |= MetadataFieldHelper.FlagFromEsqlName(name);
 				continue;
+			}
 
 			if (keepFields.Contains(name))
 				continue;
@@ -92,7 +97,11 @@ internal sealed class ProjectionCommandEmitter(EsqlTranslationContext context)
 			keepFields.Add(name);
 		}
 
-		if (_context.ForkActive && !consumed.Contains("_fork") && !keepFields.Contains("_fork"))
+		_context.ActiveMetadata &= ~renamed;
+
+		if (consumed.Contains("_fork"))
+			_context.ForkActive = false;
+		else if (_context.ForkActive && !keepFields.Contains("_fork"))
 			keepFields.Add("_fork");
 	}
 }

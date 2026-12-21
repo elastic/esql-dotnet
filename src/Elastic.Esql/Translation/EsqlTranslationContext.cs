@@ -106,18 +106,29 @@ internal sealed class EsqlTranslationContext
 		if (flag is null or MetadataField.None)
 		{
 			if (memberName == nameof(EsqlMetadata.Fork) && !ForkActive)
-				throw new InvalidOperationException(
-					$"'{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.Fork)}' can only be referenced after a 'Fork' command.");
+			{
+				throw new InvalidOperationException(CommandsInThePipeline().OfType<ForkCommand>().Any()
+					? LeftOutOfTheRows(memberName, name)
+					: $"'{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.Fork)}' can only be referenced after a 'Fork' command.");
+			}
 
 			return name;
 		}
 
 		if ((ActiveMetadata & flag.Value) == 0)
-			throw new InvalidOperationException(
-				$"'{nameof(EsqlMetadata)}.{memberName}' was referenced but '{nameof(MetadataField)}.{flag}' was not requested on 'From'.");
+		{
+			throw new InvalidOperationException(CommandsInThePipeline().OfType<FromCommand>().Any(from => (from.Metadata & flag.Value) != 0)
+				? LeftOutOfTheRows(memberName, name)
+				: $"'{nameof(EsqlMetadata)}.{memberName}' was referenced but '{nameof(MetadataField)}.{flag}' was not requested on 'From'.");
+		}
 
 		return name;
 	}
+
+	/// <summary>The refusal of a metadata field that the rows held once: a projection renamed or left it out, or a STATS dropped it.</summary>
+	private static string LeftOutOfTheRows(string memberName, string name) =>
+		$"'{nameof(EsqlMetadata)}.{memberName}' was referenced after a projection that renames or leaves out {name}, or a STATS, "
+		+ "and the rows no longer hold it. Read it before that command.";
 
 	/// <summary>
 	/// Requests <c>METADATA _source</c> for a projection that reads the document, and returns its name.
