@@ -139,7 +139,7 @@ internal sealed class EsqlTranslationContext
 		if (HasProjected && bindsRowMembers)
 		{
 			throw new NotSupportedException(
-				$"{marker} reads the document into the row, which a projection before it has already replaced. "
+				$"{marker} reads the document into the row, which a projection or a join before it has already replaced. "
 				+ "Read the document in the first projection, and filter or sort before it.");
 		}
 

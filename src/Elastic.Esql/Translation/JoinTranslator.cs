@@ -39,6 +39,10 @@ internal sealed class JoinTranslator(EsqlTranslationContext context, ProjectionC
 			if (whereNotNullField is not null)
 				_context.Commands.Add(new WhereCommand($"{whereNotNullField} IS NOT NULL"));
 
+			// the lookup side as the row: the rows are no longer the documents _source holds
+			if (resultSelectorArg is UnaryExpression { Operand: LambdaExpression { Parameters: [_, var lookup], Body: var body } } && body == lookup)
+				_context.HasProjected = true;
+
 			return;
 		}
 
@@ -60,6 +64,10 @@ internal sealed class JoinTranslator(EsqlTranslationContext context, ProjectionC
 
 		var innerFieldNames = _context.GetAllFieldNames(innerType);
 		_projectionEmitter.Emit(result, innerFieldNames);
+
+		// the rows are what the selector built, not the documents _source holds; raised after the translation,
+		// since within the selector the outer side is still the document
+		_context.HasProjected = true;
 	}
 
 	/// <summary>

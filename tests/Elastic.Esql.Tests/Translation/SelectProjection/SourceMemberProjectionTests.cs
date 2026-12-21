@@ -415,6 +415,83 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void AsDocuments_AfterAJoinThatReturnsTheLookupSide_ThrowsNotSupported()
+	{
+		// _source is the document of the outer side: read as the lookup side, it would fill it with the wrong document
+		var query = CreateQuery<LogEntry>()
+			.From("employees", MetadataField.Source)
+			.LookupJoin<LogEntry, LanguageLookup, int, LanguageLookup>(
+				"languages_lookup",
+				outer => outer.StatusCode,
+				inner => inner.LanguageCode,
+				(outer, inner) => inner!
+			)
+			.AsDocuments();
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*a projection or a join before it has already replaced*");
+	}
+
+	[Test]
+	public void Select_AMemberFromTheDocumentAfterAJoinThatReturnsTheLookupSide_ThrowsNotSupported()
+	{
+		var query = CreateQuery<LogEntry>()
+			.From("employees", MetadataField.Source)
+			.LookupJoin<LogEntry, LanguageLookup, int, LanguageLookup>(
+				"languages_lookup",
+				outer => outer.StatusCode,
+				inner => inner.LanguageCode,
+				(outer, inner) => inner!
+			)
+			.Select(language => new { Name = EsqlMetadata.SourceAs(language.LanguageName) });
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*a projection or a join before it has already replaced*");
+	}
+
+	[Test]
+	public void AsDocuments_AfterAJoinThatProjects_ThrowsNotSupported()
+	{
+		var query = CreateQuery<LogEntry>()
+			.From("employees", MetadataField.Source)
+			.LookupJoin<LogEntry, LanguageLookup, int, LogEntry>(
+				"languages_lookup",
+				outer => outer.StatusCode,
+				inner => inner.LanguageCode,
+				(outer, inner) => new LogEntry { Message = inner!.LanguageName }
+			)
+			.AsDocuments();
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*a projection or a join before it has already replaced*");
+	}
+
+	[Test]
+	public void AsDocuments_AfterAJoinThatReturnsTheOuterSide_ReadsTheOuterDocument()
+	{
+		var esql = CreateQuery<LogEntry>()
+			.From("employees", MetadataField.Source)
+			.LookupJoin<LogEntry, LanguageLookup, int, LogEntry>(
+				"languages_lookup",
+				outer => outer.StatusCode,
+				inner => inner.LanguageCode,
+				(outer, inner) => outer
+			)
+			.AsDocuments()
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM employees METADATA _source
+            | LOOKUP JOIN languages_lookup ON statusCode == languageCode
+            | KEEP _source
+            """.NativeLineEndings());
+	}
+
+	[Test]
 	public void AsDocuments_AfterAProjection_ThrowsNotSupported()
 	{
 		// merged, the second Select would drop the first: Total would come from the document, not from the projection
@@ -425,7 +502,7 @@ public class SourceMemberProjectionTests : EsqlTestBase
 
 		var act = () => query.ToString();
 
-		_ = act.Should().Throw<NotSupportedException>().WithMessage("*a projection before it has already replaced*");
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*a projection or a join before it has already replaced*");
 	}
 
 	[Test]
@@ -438,7 +515,7 @@ public class SourceMemberProjectionTests : EsqlTestBase
 
 		var act = () => query.ToString();
 
-		_ = act.Should().Throw<NotSupportedException>().WithMessage("*a projection before it has already replaced*");
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*a projection or a join before it has already replaced*");
 	}
 
 	[Test]
