@@ -2,6 +2,8 @@
 // Elasticsearch B.V licenses this file to you under the Apache 2.0 License.
 // See the LICENSE file in the project root for more information
 
+using System.Text.Json.Nodes;
+
 namespace Elastic.Esql.Tests.Translation.SelectProjection;
 
 /// <summary>
@@ -466,6 +468,28 @@ public class SourceMemberProjectionTests : EsqlTestBase
 		var act = () => query.ToString();
 
 		_ = act.Should().Throw<NotSupportedException>().WithMessage("*a projection or a join before it has already replaced*");
+	}
+
+	[Test]
+	public void LookupJoin_TheDocumentAsTheRow_KeepsOnlySource()
+	{
+		// the document is the row in the result selector too: _id would be a member of it
+		var esql = CreateQuery<LogEntry>()
+			.From("employees", MetadataField.Id)
+			.LookupJoin<LogEntry, LanguageLookup, int, JsonObject>(
+				"languages_lookup",
+				outer => outer.StatusCode,
+				inner => inner.LanguageCode,
+				(outer, inner) => EsqlMetadata.Source
+			)
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+            FROM employees METADATA _id, _source
+            | LOOKUP JOIN languages_lookup ON statusCode == languageCode
+            | KEEP _source
+            """.NativeLineEndings());
 	}
 
 	[Test]

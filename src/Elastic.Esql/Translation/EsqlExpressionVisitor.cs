@@ -329,10 +329,7 @@ internal sealed class EsqlExpressionVisitor(EsqlQueryProvider provider, bool inl
 			// since within this selector the parameter is still the row that came before.
 			Context.HasProjected |= !IsIdentitySelector(lambda);
 
-			// When the document is the row, the metadata columns would be members of a row that is the document
-			// alone, as for a single value.
-			var documentIsTheRow = Context.SourceMembers is [{ IsTheRow: true }];
-			ProjectionEmitter.Emit(result, retainMetadata: kind == ScalarSelectorKind.None && !documentIsTheRow);
+			ProjectionEmitter.Emit(result, retainMetadata: kind == ScalarSelectorKind.None);
 		}
 	}
 
