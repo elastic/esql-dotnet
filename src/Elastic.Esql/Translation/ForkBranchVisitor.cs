@@ -27,7 +27,8 @@ internal static class ForkBranchVisitor
 		Type elementType,
 		MetadataField inheritedMetadata,
 		bool inlineParameters,
-		EsqlTranslationContext parentContext)
+		EsqlTranslationContext parentContext,
+		out EsqlTranslationContext branchContext)
 	{
 		// Substitute the branch's input parameter with a synthetic root expression.
 		var branchParameter = branchLambda.Parameters[0];
@@ -42,13 +43,28 @@ internal static class ForkBranchVisitor
 		// a branch starts from whatever the parent had built: if the rows were already
 		// projected there, they are projected in the branch too
 		visitor.Context.HasProjected = parentContext.HasProjected;
+		// and the members that hold the whole document there hold it in the branch
+		visitor.Context.MembersHoldingTheDocument.AddRange(parentContext.MembersHoldingTheDocument);
 		visitor.Context.Parent = parentContext;
+		branchContext = visitor.Context;
 
 		// Share the parent's parameter accumulator so closure-captured values inside branches
 		// land in the final params payload (and uniquely-suffixed names are reserved across branches).
 		visitor.Context.Parameters = parentContext.Parameters;
 
 		var query = visitor.Translate(rewrittenBody);
+
+		// the FORK hands on the rows of its branches, not the members a branch's projection reads from the _source
+		// column: those would come back empty
+		if (query.SourceMembers.Count > 0)
+		{
+			var members = string.Join(", ", query.SourceMembers.Select(member => member.Name));
+			throw new NotSupportedException(
+				$"A FORK branch cannot read {members} from the _source column, as its projection does where a member that takes "
+				+ "the document cannot be a RENAME of _source: the FORK hands on its rows without the members that column fills. "
+				+ "Take the document into a single member in the branch, or read it after the FORK, with "
+				+ $"{nameof(MetadataField)}.{nameof(MetadataField.Source)} requested on From.");
+		}
 
 		// Format each command individually so the FORK formatter can join them with " | ".
 		var fragments = new List<string>();

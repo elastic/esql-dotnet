@@ -13,6 +13,9 @@ namespace Elastic.Esql.Translation;
 
 internal static class TranslationExtensions
 {
+	/// <summary>The name of <c>EsqlMetadata.SourceAs</c> as the refusals of its calls write it.</summary>
+	public const string SourceAsName = $"{nameof(EsqlMetadata)}.{nameof(EsqlMetadata.SourceAs)}";
+
 	/// <summary>
 	/// Determines whether the expression is a constant/member-access chain that can be
 	/// evaluated to a value (closure-rooted, or static when <paramref name="allowStaticRoot"/> is set).
@@ -63,6 +66,32 @@ internal static class TranslationExtensions
 	{
 		while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convertExpression)
 			expression = convertExpression.Operand;
+
+		return expression;
+	}
+
+	/// <summary>
+	/// The expression without any cast or <c>as</c> around it, whatever the types: for a check that refuses what it finds,
+	/// which an <c>as</c> must not hide any more than a cast does.
+	/// </summary>
+	public static Expression UnwrapConvertAndAsExpressions(this Expression expression)
+	{
+		while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs } conversion)
+			expression = conversion.Operand;
+
+		return expression;
+	}
+
+	/// <summary>
+	/// The expression without the conversions that hand its value on as it is: a cast with no operator, or an <c>as</c>, to
+	/// a type the value already is, such as <c>object</c>, a base type or its own nullable form. A numeric conversion, or
+	/// one an operator defines, stays.
+	/// </summary>
+	public static Expression WithoutConversionsThatKeepTheValue(this Expression expression)
+	{
+		while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs, Method: null } conversion
+			&& (conversion.Type.IsAssignableFrom(conversion.Operand.Type) || Nullable.GetUnderlyingType(conversion.Type) == conversion.Operand.Type))
+			expression = conversion.Operand;
 
 		return expression;
 	}
@@ -142,6 +171,37 @@ internal static class TranslationExtensions
 			_ => throw new NotSupportedException($"Cannot extract field name from expression: {expression}")
 		};
 	}
+
+	/// <summary>
+	/// Resolves the JSON property names of a member path rooted in a parameter, one per level and unescaped,
+	/// as a document holds them: <c>o.Shipping.Lines</c> is <c>["shipping", "lines"]</c>, and a name with a dot
+	/// in it stays one name.
+	/// </summary>
+	public static IReadOnlyList<string> ResolveJsonPath(this MemberExpression member, JsonMetadataManager metadata)
+	{
+		var path = new List<string>();
+		Expression? current = member;
+		while (current is MemberExpression level)
+		{
+			path.Add(ResolveMemberSegmentName(level, metadata));
+			current = level.Expression?.UnwrapConvertExpressions();
+		}
+
+		if (current is not ParameterExpression)
+			throw new NotSupportedException($"Cannot extract field name from expression: {member}");
+
+		path.Reverse();
+		return path;
+	}
+
+	/// <summary>Whether the expression calls <c>EsqlMetadata.SourceAs</c>, for the whole row or for a member.</summary>
+	public static bool IsSourceAsCall(this Expression expression) =>
+		expression is MethodCallExpression { Method: { Name: nameof(EsqlMetadata.SourceAs), DeclaringType: var declaringType } }
+		&& declaringType == typeof(EsqlMetadata);
+
+	/// <summary>The argument of <c>EsqlMetadata.SourceAs(o.Member)</c>; null for any other expression, the whole-row form included.</summary>
+	public static Expression? SourceAsMember(this Expression expression) =>
+		expression is MethodCallExpression { Arguments: [var member] } && expression.IsSourceAsCall() ? member : null;
 
 	private static string ResolveMemberFieldPath(MemberExpression member, JsonMetadataManager metadata)
 	{

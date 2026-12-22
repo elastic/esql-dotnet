@@ -21,7 +21,10 @@ internal sealed class JoinTranslator(EsqlTranslationContext context, ProjectionC
 
 	/// <summary>
 	/// Shared join emission: detects field collisions, emits EVAL to preserve outer values,
-	/// emits LOOKUP JOIN, and processes the result selector projection.
+	/// emits LOOKUP JOIN, and processes the result selector projection. Every LOOKUP JOIN of a
+	/// query is emitted by this class, which also says whether the rows after it are still the
+	/// documents _source holds: they are where the result selector returns the outer side as it
+	/// is, and are not where it returns the lookup side or builds something from the two.
 	/// </summary>
 	public void EmitJoin(
 		string lookupIndex,
@@ -39,6 +42,10 @@ internal sealed class JoinTranslator(EsqlTranslationContext context, ProjectionC
 			if (whereNotNullField is not null)
 				_context.Commands.Add(new WhereCommand($"{whereNotNullField} IS NOT NULL"));
 
+			// the lookup side as the row: the rows are no longer the documents _source holds
+			if (resultSelectorArg is UnaryExpression { Operand: LambdaExpression { Parameters: [_, var lookup], Body: var body } } && body == lookup)
+				_context.HasProjected = true;
+
 			return;
 		}
 
@@ -53,13 +60,27 @@ internal sealed class JoinTranslator(EsqlTranslationContext context, ProjectionC
 		if (whereNotNullField is not null)
 			_context.Commands.Add(new WhereCommand($"{whereNotNullField} IS NOT NULL"));
 
+		var innerFieldNames = _context.GetAllFieldNames(innerType);
 		var projectionVisitor = new SelectProjectionVisitor(_context);
 		// the outer parameter is named either way: the lookup side is the other one, and a
 		// guard on it is meaningful, since a row with no match leaves it null
-		var result = projectionVisitor.TranslateJoinProjection(resultLambda, resultLambda.Parameters[0], remappings);
+		var result = projectionVisitor.TranslateJoinProjection(resultLambda, resultLambda.Parameters[0], remappings, innerFieldNames);
 
-		var innerFieldNames = _context.GetAllFieldNames(innerType);
 		_projectionEmitter.Emit(result, innerFieldNames);
+
+		// the rows are what the selector built, not the documents _source holds; raised after the translation,
+		// since within the selector the outer side is still the document
+		_context.HasProjected = true;
+	}
+
+	/// <summary>
+	/// The left outer join pattern, GroupJoin + SelectMany, whose result is the lookup side, or the pair the GroupJoin
+	/// built: the join has no projection, and the rows are not the documents _source holds.
+	/// </summary>
+	public void EmitJoinWithoutProjection(string lookupIndex, string onCondition)
+	{
+		_context.Commands.Add(new LookupJoinCommand(lookupIndex, onCondition));
+		_context.HasProjected = true;
 	}
 
 	/// <summary>
@@ -199,5 +220,9 @@ internal sealed class JoinTranslator(EsqlTranslationContext context, ProjectionC
 
 			return base.VisitMember(node);
 		}
+
+		// EsqlMetadata.SourceAs(o.Member) reads the member from _source, which the join leaves as it is: no column to keep
+		protected override Expression VisitMethodCall(MethodCallExpression node) =>
+			node.SourceAsMember() is not null ? node : base.VisitMethodCall(node);
 	}
 }

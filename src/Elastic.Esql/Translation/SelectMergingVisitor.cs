@@ -37,6 +37,15 @@ internal sealed class SelectMergingVisitor : ExpressionVisitor
 		if (innerLambda is null || outerLambda is null)
 			return visited;
 
+		// an identity Select hands the rows of the Select before it back as they are: it is dropped, and that projection stays
+		if (outerLambda.Body == outerLambda.Parameters[0])
+			return innerSelect;
+
+		// a selector that reads the document reads it into the row; merged, it would drop the projection before it
+		// without a word, so the two stay apart and the translation refuses the second
+		if (ReadsTheDocument(outerLambda.Body))
+			return visited;
+
 		var memberMap = BuildMemberMap(innerLambda);
 		if (memberMap is null)
 			return visited;
@@ -53,6 +62,32 @@ internal sealed class SelectMergingVisitor : ExpressionVisitor
 			.MakeGenericMethod(innerLambda.Parameters[0].Type, outerLambda.ReturnType);
 
 		return Expression.Call(method, innerSelect.Arguments[0], Expression.Quote(composedLambda));
+	}
+
+	private static bool ReadsTheDocument(Expression body) =>
+		new SourceAsFinder().Contains(body);
+
+	/// <summary>Finds a call of <c>EsqlMetadata.SourceAs</c>, in either form.</summary>
+	private sealed class SourceAsFinder : ExpressionVisitor
+	{
+		private bool _found;
+
+		public bool Contains(Expression expression)
+		{
+			_ = Visit(expression);
+			return _found;
+		}
+
+		protected override Expression VisitMethodCall(MethodCallExpression node)
+		{
+			if (node.IsSourceAsCall())
+			{
+				_found = true;
+				return node;
+			}
+
+			return base.VisitMethodCall(node);
+		}
 	}
 
 	private static bool IsSelectCall(MethodCallExpression node) =>
@@ -105,6 +140,15 @@ internal sealed class SelectMergingVisitor : ExpressionVisitor
 	{
 		public bool Success { get; private set; } = true;
 
+		// the row taken as a whole has no member to take from the projection before it: the two Selects stay apart
+		protected override Expression VisitParameter(ParameterExpression node)
+		{
+			if (node == parameter)
+				Success = false;
+
+			return node;
+		}
+
 		protected override Expression VisitMember(MemberExpression node)
 		{
 			if (TryResolveMemberChain(node, out var replacement))
@@ -153,6 +197,14 @@ internal sealed class SelectMergingVisitor : ExpressionVisitor
 		{
 			source = source.UnwrapConvertExpressions();
 
+			// what the projection before reads from _source has no member to take: the two Selects stay apart, and the
+			// translation refuses the second, which reads inside it
+			if (source.IsSourceAsCall() || IsTheSourceProperty(source))
+			{
+				resolved = null!;
+				return false;
+			}
+
 			if (TryResolveFromInitializer(source, member, out resolved))
 				return true;
 
@@ -196,6 +248,10 @@ internal sealed class SelectMergingVisitor : ExpressionVisitor
 			resolved = null!;
 			return false;
 		}
+
+		private static bool IsTheSourceProperty(Expression expression) =>
+			expression is MemberExpression { Expression: null, Member: { Name: nameof(EsqlMetadata.Source), DeclaringType: var declaringType } }
+			&& declaringType == typeof(EsqlMetadata);
 
 		private static bool TryCreateMemberAccess(Expression source, MemberInfo member, out Expression resolved)
 		{

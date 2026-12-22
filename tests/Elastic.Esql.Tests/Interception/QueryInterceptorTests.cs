@@ -254,6 +254,35 @@ public class QueryInterceptorTests
 		_ = parameters.Parameters["minStatus"].GetInt32().Should().Be(500);
 	}
 
+	[Test]
+	public void Interceptor_AddingTheFrom_GetsTheSourceTheProjectionReads()
+	{
+		var esql = CreateQuery<SourcedOrder>(new SourceInferenceInterceptor("inferred-index"))
+			.AsDocuments()
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+			FROM inferred-index METADATA _source
+			| KEEP _source
+			""".NativeLineEndings());
+	}
+
+	[Test]
+	public void Interceptor_ReplacingTheFrom_KeepsTheSourceTheProjectionReads()
+	{
+		var esql = CreateQuery<SourcedOrder>(new ReplaceSourceInterceptor("replaced-index"))
+			.From("orders")
+			.AsDocuments()
+			.ToString();
+
+		_ = esql.Should().Be(
+			"""
+			FROM replaced-index METADATA _source
+			| KEEP _source
+			""".NativeLineEndings());
+	}
+
 	private sealed class SourceInferenceInterceptor(string defaultIndex) : IEsqlQueryInterceptor
 	{
 		public EsqlQuery Intercept(EsqlQuery query)

@@ -26,6 +26,21 @@ internal static class MetadataFieldHelper
 			_ => throw new ArgumentOutOfRangeException(nameof(field), field, "Not a single metadata field flag.")
 		};
 
+	/// <summary>Returns the <see cref="MetadataField"/> flag of an ES|QL metadata identifier; <see cref="MetadataField.None"/> for any other name.</summary>
+	public static MetadataField FlagFromEsqlName(string name) =>
+		name switch
+		{
+			"_id" => MetadataField.Id,
+			"_ignored" => MetadataField.Ignored,
+			"_index" => MetadataField.Index,
+			"_index_mode" => MetadataField.IndexMode,
+			"_score" => MetadataField.Score,
+			"_size" => MetadataField.Size,
+			"_source" => MetadataField.Source,
+			"_version" => MetadataField.Version,
+			_ => MetadataField.None
+		};
+
 	/// <summary>
 	/// Returns the ES|QL identifier for the named member of <see cref="EsqlMetadata"/>
 	/// (e.g. <c>nameof(EsqlMetadata.Id)</c> -> <c>_id</c>). Returns <see langword="null"/>

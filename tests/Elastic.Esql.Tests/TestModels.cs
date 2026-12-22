@@ -48,6 +48,17 @@ namespace Elastic.Esql.Tests;
 [JsonSerializable(typeof(AttributedProduct))]
 [JsonSerializable(typeof(NullableNestedModel))]
 [JsonSerializable(typeof(AddressModel))]
+[JsonSerializable(typeof(SourcedOrder))]
+[JsonSerializable(typeof(SourcedOrderDto))]
+[JsonSerializable(typeof(SourcedDocumentDto))]
+[JsonSerializable(typeof(SourcedHitDto))]
+[JsonSerializable(typeof(ConvertibleQuantity))]
+[JsonSerializable(typeof(WeightedOrder))]
+[JsonSerializable(typeof(ConvertibleUnit))]
+[JsonSerializable(typeof(ForkedOrder))]
+[JsonSerializable(typeof(DerivedQuantity))]
+[JsonSerializable(typeof(SourcedGroupedOrder))]
+[JsonSerializable(typeof(Dictionary<string, List<SourcedLine>>))]
 [JsonSerializable(typeof(SimpleDocument))]
 [JsonSerializable(typeof(MetricDocument))]
 [JsonSerializable(typeof(EventDocument))]
@@ -1143,3 +1154,143 @@ public class ValueTypeDocument
 	public TimeOnly At { get; set; }
 }
 
+/// <summary>A line of an order: a list of these is an object list, which the columns flatten.</summary>
+public class SourcedLine
+{
+	public string Sku { get; set; } = string.Empty;
+
+	public int Qty { get; set; }
+}
+
+/// <summary>A shipping address holding lines of its own, for a path below the top of the document.</summary>
+public class SourcedShipping
+{
+	public List<SourcedLine> Lines { get; set; } = [];
+}
+
+/// <summary>An order document whose lines are read from <c>_source</c>.</summary>
+public class SourcedOrder
+{
+	public string Reference { get; set; } = string.Empty;
+
+	public double Total { get; set; }
+
+	public List<SourcedLine> Lines { get; set; } = [];
+
+	public List<SourcedLine> Returns { get; set; } = [];
+
+	public SourcedLine? First { get; set; }
+
+	public SourcedShipping? Shipping { get; set; }
+
+	public SourcedShipping? Billing { get; set; }
+
+	public byte[]? Scan { get; set; }
+
+	[JsonPropertyName("note.text")]
+	public string? NoteText { get; set; }
+
+	public JsonArray? Tags { get; set; }
+}
+
+/// <summary>An order whose lines are grouped by name: the values of a dictionary are shaped as the members of an object are.</summary>
+public class SourcedGroupedOrder
+{
+	public string Reference { get; set; } = string.Empty;
+
+	public Dictionary<string, List<SourcedLine>> Groups { get; set; } = [];
+}
+
+/// <summary>A projection of an order that takes the whole document into a member, as a <c>JsonObject</c> or typed.</summary>
+public class SourcedDocumentDto
+{
+	public string Reference { get; set; } = string.Empty;
+
+	public JsonObject? Document { get; set; }
+
+	[JsonPropertyName("_source")]
+	public JsonObject? Source { get; set; }
+
+	public SourcedOrder? Order { get; set; }
+
+	public List<SourcedLine> Lines { get; set; } = [];
+}
+
+/// <summary>A row with a conversion of its own: the operator computes a value the column does not hold.</summary>
+public class ConvertibleQuantity
+{
+	public int Quantity { get; set; }
+
+	public static explicit operator int(ConvertibleQuantity quantity) => quantity.Quantity + 1;
+
+	public static explicit operator double(ConvertibleQuantity quantity) => quantity.Quantity + 1.5;
+
+	public static explicit operator SourcedLine(ConvertibleQuantity quantity) => new() { Qty = quantity.Quantity + 7 };
+}
+
+/// <summary>A row of a type derived from one with a conversion of its own: a cast to the base type keeps the row.</summary>
+public class DerivedQuantity : ConvertibleQuantity
+{
+}
+
+/// <summary>The rows of the branches of a FORK: two columns, and a member that can take the whole document.</summary>
+public class ForkedOrder
+{
+	public string Reference { get; set; } = string.Empty;
+
+	public double Total { get; set; }
+
+	public SourcedOrder? Order { get; set; }
+}
+
+/// <summary>A row that is a struct, with a conversion of its own.</summary>
+public readonly record struct ConvertibleUnit(int Quantity)
+{
+	public static explicit operator double(ConvertibleUnit unit) => unit.Quantity + 1.5;
+}
+
+/// <summary>An order with a value held as a JSON node, which the framework's operators convert to a number.</summary>
+public class WeightedOrder
+{
+	public double Total { get; set; }
+
+	public JsonNode? Weight { get; set; }
+}
+
+/// <summary>An object nested in a projection, holding the whole document in a member.</summary>
+public class SourcedHit
+{
+	public SourcedOrder? Order { get; set; }
+}
+
+/// <summary>A projection that takes the whole document into a member of an object nested in it.</summary>
+public class SourcedHitDto
+{
+	public string Reference { get; set; } = string.Empty;
+
+	public SourcedHit? Hit { get; set; }
+}
+
+/// <summary>The projection of an order, with members read from the columns or from <c>_source</c>.</summary>
+public class SourcedOrderDto
+{
+	public string Reference { get; set; } = string.Empty;
+
+	public double Total { get; set; }
+
+	public List<SourcedLine> Lines { get; set; } = [];
+
+	public List<SourcedLine> Returns { get; set; } = [];
+
+	public List<SourcedLine> BillingLines { get; set; } = [];
+
+	public SourcedLine? First { get; set; }
+
+	public SourcedShipping? Shipping { get; set; }
+
+	public byte[]? Scan { get; set; }
+
+	public string? NoteText { get; set; }
+
+	public JsonArray? Tags { get; set; }
+}

@@ -7,6 +7,7 @@ using System.Linq.Expressions;
 
 using Elastic.Esql.Core;
 using Elastic.Esql.Extensions;
+using Elastic.Esql.QueryModel;
 using Elastic.Esql.QueryModel.Commands;
 
 namespace Elastic.Esql.Translation;
@@ -47,22 +48,69 @@ internal sealed class ForkFuseTranslator(EsqlQueryProvider provider, EsqlTransla
 		var branches = new List<ForkBranch>(branchesArray.Length);
 		var inheritedMetadata = _context.ActiveMetadata;
 
+		// the rows after the FORK are those of its branches: a member that holds the whole document in one of them holds it,
+		// and a metadata field is in them while one branch still holds it, not renamed or left out by its projection
+		List<DocumentPath> membersHoldingTheDocument = [];
+		var metadataAfterTheFork = MetadataField.None;
+		List<List<QueryCommand>> commandsOfTheBranches = [];
+
 		for (var i = 0; i < branchesArray.Length; i++)
 		{
 			if (branchesArray.GetValue(i) is not LambdaExpression branchLambda)
 				throw new NotSupportedException($"Fork branch {i + 1} must be a lambda expression.");
 
-			var branch = ForkBranchVisitor.Translate(_provider, branchLambda, elementType, inheritedMetadata, inlineParameters: inlineParameters, _context);
+			var branch = ForkBranchVisitor.Translate(_provider, branchLambda, elementType, inheritedMetadata, inlineParameters: inlineParameters, _context, out var branchContext);
 			_context.HasProjected |= branch.HasProjected;
 			if (branch.Fragments.Count == 0)
 				throw new NotSupportedException($"Fork branch {i + 1} produced no commands.");
 
+			membersHoldingTheDocument.AddRange(branchContext.MembersHoldingTheDocument);
+			metadataAfterTheFork |= branchContext.ActiveMetadata;
+			commandsOfTheBranches.Add([.. branchContext.Commands]);
 			branches.Add(branch);
 		}
+
+		// without a FROM yet, an interceptor adds it, with _source when the query reads it
+		string[] withoutAFrom = (inheritedMetadata & MetadataField.Source) != 0 ? ["_source"] : [];
+		ThrowIfTheBranchesHoldTheDocumentInDifferentColumns(DocumentColumns.After(_context.Commands, withoutAFrom), commandsOfTheBranches);
+
+		_context.MembersHoldingTheDocument.Clear();
+		_context.MembersHoldingTheDocument.AddRange(membersHoldingTheDocument);
+		_context.ActiveMetadata = metadataAfterTheFork;
 
 		_context.Commands.Add(new ForkCommand(branches));
 		_context.ForkActive = true;
 		_lastForkBranchCount = branchesArray.Length;
+	}
+
+	/// <summary>
+	/// The FORK fills a column that one branch lacks with null, which Elasticsearch cannot do for a <c>_source</c>: the
+	/// columns that hold the document, <c>_source</c> itself or those it is renamed to, have to be the same at the end of
+	/// every branch. They are followed through the commands, from the pipeline before the FORK. A branch with a command
+	/// that cannot be read, as a raw fragment of another kind, is left out, and the others are compared without it; when
+	/// the pipeline before the FORK cannot be read, nothing is refused.
+	/// </summary>
+	private static void ThrowIfTheBranchesHoldTheDocumentInDifferentColumns(HashSet<string>? before, List<List<QueryCommand>> branches)
+	{
+		if (before is null)
+			return;
+
+		var known = new List<(int Number, HashSet<string> Held)>(branches.Count);
+		for (var i = 0; i < branches.Count; i++)
+		{
+			if (DocumentColumns.After(branches[i], before) is { } held)
+				known.Add((i + 1, held));
+		}
+
+		if (known.TrueForAll(branch => branch.Held.SetEquals(known[0].Held)))
+			return;
+
+		var described = known.Select(branch =>
+			$"fork{branch.Number}: {(branch.Held.Count == 0 ? "none" : string.Join(", ", branch.Held.OrderBy(column => column, StringComparer.Ordinal)))}");
+		throw new NotSupportedException(
+			$"The branches of this FORK hold the document in different columns ({string.Join("; ", described)}): "
+			+ "Elasticsearch fills a column that a branch lacks with null, which it cannot do for a _source. Take the document "
+			+ "into the same members in every branch, or keep _source in all of them.");
 	}
 
 	public void TranslateFuse(MethodCallExpression node)

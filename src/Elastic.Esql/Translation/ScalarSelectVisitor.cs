@@ -130,11 +130,12 @@ internal sealed class ScalarSelectVisitor : ExpressionVisitor
 
 	/// <summary>
 	/// Refuses a selector that converts a value in a way that can change it, such as <c>(int)</c> of a double, also
-	/// inside a computation: the translation drops the conversion, so the column would not show it.
+	/// inside a computation: the translation drops the conversion, so the column would not show it. With
+	/// <paramref name="rowsAreObjects"/>, a conversion of the row itself through an operator is one of those as well.
 	/// </summary>
-	public static void ThrowIfConversionChangesTheValue(LambdaExpression selector)
+	public static void ThrowIfConversionChangesTheValue(LambdaExpression selector, bool rowsAreObjects = false)
 	{
-		var finder = new ValueChangingConversionFinder();
+		var finder = new ValueChangingConversionFinder(rowsAreObjects && selector.Parameters.Count == 1 ? selector.Parameters[0] : null);
 		_ = finder.Visit(selector.Body);
 		if (finder.Found is not { } convert)
 			return;
@@ -362,19 +363,25 @@ internal sealed class ScalarSelectVisitor : ExpressionVisitor
 		return current is ParameterExpression;
 	}
 
-	// The outermost conversion that can change a value.
-	private sealed class ValueChangingConversionFinder : ExpressionVisitor
+	// The outermost conversion that can change a value. An operator applied to the row itself, when the rows are objects,
+	// computes a value from its members that no column holds, whatever type it returns, as (double)order or
+	// (Summary)order, also through a cast or an as, as (Summary)(order as Base); applied to the value of a column, or to
+	// rows that hold a single value, as those of Select(q => q.Quantity), it converts that value, as before.
+	private sealed class ValueChangingConversionFinder(ParameterExpression? objectRow) : ExpressionVisitor
 	{
 		public UnaryExpression? Found { get; private set; }
 
 		protected override Expression VisitUnary(UnaryExpression node)
 		{
 			if (Found is null && node.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked
-				&& ChangesTheValue(node.Operand.Type, node.Type))
+				&& (ConvertsTheObjectRow(node) || ChangesTheValue(node.Operand.Type, node.Type)))
 				Found = node;
 
 			return base.VisitUnary(node);
 		}
+
+		private bool ConvertsTheObjectRow(UnaryExpression convert) =>
+			objectRow is not null && convert.Method is not null && convert.Operand.UnwrapConvertAndAsExpressions() == objectRow;
 	}
 
 	// A conversion to an integral type from one that is not integral, or from an integral type it cannot hold every

@@ -200,7 +200,7 @@ FROM books METADATA _id, _index, _score
 
 ### Using the `EsqlMetadata` marker
 
-`EsqlMetadata.X` is a marker member that emits the corresponding underscore-prefixed identifier when used in a `Where`, `OrderBy`, `Select`, or `Fuse` lambda. The translator validates that the matching `MetadataField` was requested on `From` and throws a clear error otherwise.
+`EsqlMetadata.X` is a marker member that emits the corresponding underscore-prefixed identifier when used in a `Where`, `OrderBy`, `Select`, or `Fuse` lambda. The translator validates that the matching `MetadataField` was requested on `From` and throws a clear error otherwise. In a `Select` outside a `FORK` branch, `EsqlMetadata.Source` requests `METADATA _source` itself instead, as `EsqlMetadata.SourceAs` does (see [lists of objects from the document](linq-translation.md#lists-of-objects-from-the-document)).
 
 ```csharp
 await client.CreateQuery<Book>()
@@ -248,6 +248,8 @@ Active metadata is automatically retained in any `KEEP` emitted by a `Select` or
 FROM logs-* METADATA _id, _score
 | KEEP message, _id, _score
 ```
+
+A field the projection renames is no longer a column under its own name: no later projection keeps it again, and a later `EsqlMetadata.X` that reads it is refused. Read it in that projection. After a `Fork`, a field stays while one of its branches still holds it; `_source` has to be held the same way by every branch, or the `Fork` is refused.
 
 Metadata is **cleared** by aggregations (`Sum`, `Count`, `GroupBy`-driven `STATS`, etc.) -- mirroring ES|QL semantics where metadata is no longer accessible after `STATS`.
 

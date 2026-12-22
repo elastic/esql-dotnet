@@ -6,6 +6,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Elastic.Esql.Formatting;
+using Elastic.Esql.Materialization;
 
 namespace Elastic.Esql.Translation;
 
@@ -22,11 +23,33 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	private Dictionary<string, string> _activeRenames = [];
 
 	private ParameterExpression? _outerParameter;
+
+	// the members of the result whose nested object initializers the member being classified sits in, the outermost first
+	private readonly List<ICustomAttributeProvider> _parents = [];
 	private Dictionary<string, string>? _outerFieldRemappings;
+
+	private const string SourceColumn = "_source";
+
+	// the members that take the whole document, with EsqlMetadata.Source or SourceAs<T>(): an alias of _source, or _source
+	// itself for a member named so
+	private readonly List<DocumentMember> _documentMembers = [];
+
+	// the members that hold the whole document in the rows before this projection, and those of them it keeps inside an
+	// object it keeps whole, by their paths in its own rows
+	private List<DocumentPath> _documentPathsBefore = [];
+	private readonly List<DocumentPath> _carriedDocumentPaths = [];
+
+	// the columns of the lookup side of the join whose result selector is being translated, which an alias cannot rename to
+	private HashSet<string>? _lookupColumns;
 
 	private enum ProjectionKind { Keep, Rename, Eval }
 
 	private sealed record ProjectionEntry(ProjectionKind Kind, string ResultField, string? SourceField, Expression? SourceExpression);
+
+	private sealed record DocumentMember(ICustomAttributeProvider Target, string? TargetName, string ResultField, IReadOnlyList<ICustomAttributeProvider> Path)
+	{
+		public bool IsNested => Path.Count > 1;
+	}
 
 	/// <summary>
 	/// Result of projection translation.
@@ -42,7 +65,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	/// Translates a Select lambda to projection commands.
 	/// </summary>
 	public ProjectionResult Translate(LambdaExpression lambda) =>
-		TranslateCore(() => Visit(lambda.Body));
+		TranslateCore(() => ClassifyLambda(lambda));
 
 	/// <summary>
 	/// Translates a value computed from the row into the column of <paramref name="member"/>: the projection of a
@@ -52,6 +75,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	{
 		var declaringType = member.DeclaringType
 			?? throw new ArgumentException("The member has no declaring type.", nameof(member));
+		ThrowIfReadsAMemberAsTheRow(value);
 		return TranslateCore(() => ClassifyProjectionMember(
 			_context.ResolveFieldName(declaringType, member),
 			value,
@@ -68,25 +92,99 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 	public ProjectionResult TranslateJoinProjection(
 		LambdaExpression lambda,
 		ParameterExpression outerParam,
-		Dictionary<string, string>? outerFieldRemappings
+		Dictionary<string, string>? outerFieldRemappings,
+		HashSet<string>? lookupColumns = null
 	)
 	{
 		_outerParameter = outerParam;
 		_outerFieldRemappings = outerFieldRemappings;
+		_lookupColumns = lookupColumns;
 		try
 		{
-			return TranslateCore(() => Visit(lambda.Body));
+			return TranslateCore(() => ClassifyLambda(lambda));
 		}
 		finally
 		{
 			_outerParameter = null;
 			_outerFieldRemappings = null;
+			_lookupColumns = null;
 		}
 	}
 
+	/// <summary>
+	/// Classifies the members of a projection lambda. The whole row from the document,
+	/// <c>Select(o => EsqlMetadata.SourceAs&lt;T&gt;())</c>, is <c>_source</c>, declared as a member with an empty path.
+	/// A conversion that keeps the value, as to <c>object</c> or a base type, leaves it the document, read as that type.
+	/// </summary>
+	private void ClassifyLambda(LambdaExpression lambda)
+	{
+		var body = lambda.Body.WithoutConversionsThatKeepTheValue();
+		if (body is MethodCallExpression { Arguments.Count: 0 } && body.IsSourceAsCall())
+		{
+			var sourceName = _context.RequestSourceOrThrow(bindsRowMembers: true);
+			_projections.Add(new ProjectionEntry(ProjectionKind.Keep, sourceName, sourceName, null));
+			_context.SourceMembers.Add(new SourceMember(string.Empty, []));
+			return;
+		}
+
+		// the property EsqlMetadata.Source as the row is the document itself, as SourceAs<JsonObject>() is, rather than a
+		// row holding it; it names the document's _source, so it reads it after a projection as well
+		if (body is MemberExpression { Expression: null, Member: { Name: nameof(EsqlMetadata.Source) } metadataMember }
+			&& metadataMember.DeclaringType == typeof(EsqlMetadata)
+			&& !_context.InsideForkBranch)
+		{
+			var sourceName = ResolveSourceMetadata();
+			_projections.Add(new ProjectionEntry(ProjectionKind.Keep, sourceName, sourceName, null));
+			_context.SourceMembers.Add(new SourceMember(string.Empty, []));
+			return;
+		}
+
+		ThrowIfReadsAMemberAsTheRow(lambda.Body);
+		_ = Visit(lambda.Body);
+	}
+
+	/// <summary>
+	/// <c>EsqlMetadata.SourceAs(o.Member)</c> fills a member of the row; as the row itself, in
+	/// <c>Select(o => EsqlMetadata.SourceAs(o.Lines))</c>, it has no member to fill, and is refused, under a cast or an
+	/// <c>as</c> as well.
+	/// </summary>
+	private static void ThrowIfReadsAMemberAsTheRow(Expression body)
+	{
+		if (body.UnwrapConvertAndAsExpressions().SourceAsMember() is not null)
+		{
+			throw new NotSupportedException(
+				$"{TranslationExtensions.SourceAsName}(o.Member) reads a member of the result row from _source, "
+				+ "so it has to be the value of one, as in \"Select(o => new { Lines = EsqlMetadata.SourceAs(o.Lines) })\".");
+		}
+	}
+
+	/// <summary>
+	/// The column of an <c>EsqlMetadata</c> member in a projection. <c>_source</c> is requested for the projection as for
+	/// <c>SourceAs</c>, so that it does not depend on the flag on <c>From</c> or on the order of the members.
+	/// </summary>
+	private string ResolveMetadataMember(string memberName) =>
+		memberName == nameof(EsqlMetadata.Source)
+			? ResolveSourceMetadata()
+			: _context.ResolveMetadataMemberOrThrow(memberName);
+
+	/// <summary>
+	/// <c>_source</c> as a column of the projection. Inside a <c>FORK</c> branch it is what the rows inherit; elsewhere
+	/// it is requested on the <c>FROM</c>.
+	/// </summary>
+	private string ResolveSourceMetadata() =>
+		_context.InsideForkBranch
+			? _context.ResolveMetadataMemberOrThrow(nameof(EsqlMetadata.Source))
+			: _context.RequestSourceOrThrow(bindsRowMembers: false);
+
 	private ProjectionResult TranslateCore(Action classifyMembers)
 	{
+		// only the last projection's members reach the result row
+		_context.SourceMembers.Clear();
+		_documentPathsBefore = [.. _context.MembersHoldingTheDocument];
+		_context.MembersHoldingTheDocument.Clear();
+		_carriedDocumentPaths.Clear();
 		_projections.Clear();
+		_documentMembers.Clear();
 		_activeRenames = [];
 		_referencedFields.Clear();
 
@@ -123,13 +221,27 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 
 		var renameFields = new List<(string, string)>();
 		var aliasCopies = new List<(string, string)>();
+		var documentAliases = new List<DocumentMember>();
 		foreach (var (source, target) in aliases)
 		{
-			if (keptSources.Contains(source) || sourceUses[source] > 1 || _referencedFields.Contains(target))
+			var copied = keptSources.Contains(source) || sourceUses[source] > 1 || _referencedFields.Contains(target);
+
+			// EVAL does not take a _source, and a join turns a RENAME onto a lookup column into an EVAL copy
+			if (source == SourceColumn && (copied || _lookupColumns?.Contains(target) == true)
+				&& _documentMembers.Find(member => member.ResultField == target) is { } document)
+			{
+				documentAliases.Add(document);
+				continue;
+			}
+
+			if (copied)
 				aliasCopies.Add((target, source));
 			else
 				renameFields.Add((source, target));
 		}
+
+		ReadDocumentMembersFromSource(keepFields, documentAliases);
+		RecordMembersHoldingTheDocument();
 
 		// Pass 3, only when a computed field reads a renamed source: the RENAME has removed that
 		// column by the time the EVAL runs, so the computation must read the alias instead.
@@ -149,6 +261,81 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 			RenameFields = renameFields,
 			EvalExpressions = evalExpressions
 		};
+	}
+
+	/// <summary>
+	/// A member that takes the whole document is an alias of <c>_source</c>, which ES|QL gives it only by a RENAME: EVAL does
+	/// not take a <c>_source</c>. Where the alias cannot be a RENAME, because <c>_source</c> stays a column, is the source of
+	/// another alias, is read by a computed field, or would be renamed onto a column of the lookup side of a join, the member
+	/// is read from the <c>_source</c> column instead, as the whole document, and <c>_source</c> is kept. A member named
+	/// <c>_source</c> is read from it as well whenever the column fills members, since the reader then writes those
+	/// members rather than the column.
+	/// </summary>
+	private void ReadDocumentMembersFromSource(List<string> keepFields, List<DocumentMember> aliases)
+	{
+		foreach (var alias in aliases)
+			AddDocumentMember(alias);
+
+		if (aliases.Count > 0 && !keepFields.Contains(SourceColumn))
+			keepFields.Add(SourceColumn);
+
+		if (_context.SourceMembers.Count == 0)
+			return;
+
+		foreach (var member in _documentMembers)
+		{
+			if (member.ResultField == SourceColumn)
+				AddDocumentMember(member);
+		}
+	}
+
+	/// <summary>
+	/// A member that takes the document by a <c>RENAME</c> of <c>_source</c>, or as <c>_source</c> itself, holds it in a column
+	/// of its own, while the members inside the document have none: the operators after the projection are told which
+	/// members these are, by their paths, so that they do not read inside them. So are those inside an object the
+	/// projection keeps whole from the rows before it.
+	/// </summary>
+	private void RecordMembersHoldingTheDocument()
+	{
+		foreach (var member in _documentMembers)
+		{
+			if (!_context.SourceMembers.Exists(source => source.Column == member.ResultField))
+				_context.MembersHoldingTheDocument.Add(new DocumentPath(member.Path));
+		}
+
+		_context.MembersHoldingTheDocument.AddRange(_carriedDocumentPaths);
+	}
+
+	/// <summary>
+	/// An object kept whole from the rows before, as <c>x.Hit</c> in <c>new { x.Hit }</c>, keeps the members inside it that
+	/// hold the whole document: their paths continue from the member that keeps it, or from the row when the object is it.
+	/// </summary>
+	private void CarryMembersHoldingTheDocument(MemberExpression kept, ICustomAttributeProvider? target)
+	{
+		if (DocumentPath.ChainOf(kept) is not { } chain)
+			return;
+
+		foreach (var path in _documentPathsBefore)
+		{
+			if (path.Members.Count > chain.Count && path.StartsWith(chain))
+			{
+				ICustomAttributeProvider[] keptAt = target is null ? [.. _parents] : [.. _parents, target];
+				_carriedDocumentPaths.Add(new DocumentPath([.. keptAt, .. path.Members.Skip(chain.Count)]));
+			}
+		}
+	}
+
+	private void AddDocumentMember(DocumentMember member)
+	{
+		// the _source column fills members of the row itself, as for a member read at a path
+		if (member.IsNested)
+		{
+			throw new NotSupportedException(
+				$"{member.TargetName} takes the whole document, which is read here from the _source column, and that fills members "
+				+ "of the result row itself, not of an object nested in it. Read it into a member of the row.");
+		}
+
+		_context.SourceMembers.Add(new SourceMember(JsonNameOf(member.Target, member.TargetName), []) { Column = member.ResultField });
 	}
 
 	private List<(string, string)> TranslateEvalExpressions()
@@ -242,14 +429,17 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 		// Top-level EsqlMetadata.X access in a projection (rare; usually appears inside a NewExpression)
 		if (node.Expression is null && node.Member.DeclaringType == typeof(EsqlMetadata))
 		{
-			var metaName = _context.ResolveMetadataMemberOrThrow(node.Member.Name);
+			var metaName = ResolveMetadataMember(node.Member.Name);
 			_projections.Add(new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null));
 			return node;
 		}
 
 		var fieldName = node.ResolveFieldName(_context.Metadata);
 		if (ExpressionTranslationHelpers.IsObjectSelectionType(node.Type))
+		{
 			fieldName = $"{fieldName}.*";
+			CarryMembersHoldingTheDocument(node, target: null);
+		}
 
 		_projections.Add(new ProjectionEntry(ProjectionKind.Keep, fieldName, fieldName, null));
 
@@ -280,7 +470,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 					+ "the materialized row. Declare it nullable, without an initializer.");
 			}
 
-			if (TryClassifyNestedProjection(resultField, guardedBranch))
+			if (TryClassifyNestedProjection(resultField, guardedBranch, target))
 				return;
 		}
 
@@ -291,31 +481,70 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 			return;
 		}
 
-		if (TryClassifyNestedProjection(resultField, sourceExpression))
+		if (TryClassifyNestedProjection(resultField, sourceExpression, target))
 			return;
 
 		// EsqlMetadata.X used as a projection source -> rename _x AS resultField (or keep when name matches).
 		if (sourceExpression is MemberExpression { Expression: null, Member: { } metaMember }
 			&& metaMember.DeclaringType == typeof(EsqlMetadata))
 		{
-			var metaName = _context.ResolveMetadataMemberOrThrow(metaMember.Name);
+			var metaName = ResolveMetadataMember(metaMember.Name);
 			_projections.Add(metaName == resultField
 				? new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null)
 				: new ProjectionEntry(ProjectionKind.Rename, resultField, metaName, null));
+			if (metaMember.Name == nameof(EsqlMetadata.Source))
+				_documentMembers.Add(new DocumentMember(target, targetName, resultField, Path: [.. _parents, target]));
+			return;
+		}
+
+		// EsqlMetadata.SourceAs(o.Member) -> the member is read from _source, which is kept;
+		// the member contributes no column of its own
+		if (sourceExpression.SourceAsMember() is { } sourceMember)
+		{
+			const string sourceAs = TranslationExtensions.SourceAsName;
+
+			if (sourceMember.UnwrapConvertExpressions() is not MemberExpression member || !ExpressionTranslationHelpers.IsRootedInParameter(member))
+			{
+				throw new NotSupportedException(
+					$"{sourceAs} takes a member of the document, as in \"Lines = EsqlMetadata.SourceAs(o.Lines)\".");
+			}
+
+			// the leaf of _source fills members of the row itself: a member of a nested object in the result
+			// would be written under its dotted column name, which no member of the row reads
+			if (_parents.Count > 0)
+			{
+				throw new NotSupportedException(
+					$"{sourceAs} fills a member of the result row itself, not of an object nested in it, as {targetName} is. "
+					+ "Read the parent object from _source instead, as in \"Shipping = EsqlMetadata.SourceAs(o.Shipping)\".");
+			}
+
+			// _source is the document of the outer side of a join: the lookup side has none in the rows
+			if (_outerParameter is not null && !ExpressionTranslationHelpers.IsRootedInParameter(member, _outerParameter))
+			{
+				throw new NotSupportedException(
+					$"{sourceAs} reads the document of the outer side of a join, which is the one _source holds; "
+					+ $"{member} is a member of the lookup side.");
+			}
+
+			var metaName = _context.RequestSourceOrThrow(bindsRowMembers: true);
+			if (!_projections.Exists(entry => entry.Kind == ProjectionKind.Keep && entry.ResultField == metaName))
+				_projections.Add(new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null));
+
+			_context.SourceMembers.Add(new SourceMember(JsonNameOf(target, targetName), member.ResolveJsonPath(_context.Metadata))
+			{
+				Column = resultField
+			});
 			return;
 		}
 
 		// EsqlMetadata.SourceAs<T>() -> KEEP _source (target type is reflected by the destination property).
-		if (sourceExpression is MethodCallExpression
-			{
-				Method: { Name: nameof(EsqlMetadata.SourceAs), DeclaringType: var sourceAsDecl }
-			}
-			&& sourceAsDecl == typeof(EsqlMetadata))
+		if (sourceExpression.IsSourceAsCall())
 		{
-			var metaName = _context.ResolveMetadataMemberOrThrow(nameof(EsqlMetadata.Source));
+			var metaName = ResolveSourceMetadata();
 			_projections.Add(metaName == resultField
 				? new ProjectionEntry(ProjectionKind.Keep, metaName, metaName, null)
 				: new ProjectionEntry(ProjectionKind.Rename, resultField, metaName, null));
+			_documentMembers.Add(new DocumentMember(target, targetName, resultField, Path: [.. _parents, target]));
 			return;
 		}
 
@@ -342,6 +571,7 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 
 					var wildcardField = $"{sourceField}.*";
 					_projections.Add(new ProjectionEntry(ProjectionKind.Keep, wildcardField, wildcardField, null));
+					CarryMembersHoldingTheDocument(memberExpr, target);
 					return;
 				}
 
@@ -370,7 +600,37 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 			throw new NotSupportedException($"Expression type {sourceExpression.GetType().Name} ({sourceExpression.NodeType}) is not supported.");
 	}
 
-	private bool TryClassifyNestedProjection(string resultField, Expression sourceExpression)
+	/// <summary>
+	/// The JSON name of a member of the result row, unescaped, as the row the reader assembles names it:
+	/// the column name is ES|QL-escaped, and a member named like a keyword would not match it.
+	/// </summary>
+	private string JsonNameOf(ICustomAttributeProvider target, string? targetName) =>
+		target switch
+		{
+			MemberInfo { DeclaringType: { } declaringType } member => _context.ResolveJsonName(declaringType, member),
+			ParameterInfo { Member.DeclaringType: { } constructed, Name: { } parameterName }
+				when _context.Metadata.GetConstructorPropertyMap(constructed).TryGetValue(parameterName, out var property) =>
+				property.Name,
+			_ => throw new NotSupportedException($"The member {targetName} of the result row has no JSON name to read it from _source under.")
+		};
+
+	private bool TryClassifyNestedProjection(string resultField, Expression sourceExpression, ICustomAttributeProvider parent)
+	{
+		if (sourceExpression is not (NewExpression { Members: not null } or MemberInitExpression))
+			return false;
+
+		_parents.Add(parent);
+		try
+		{
+			return TryClassifyNestedMembers(resultField, sourceExpression);
+		}
+		finally
+		{
+			_parents.RemoveAt(_parents.Count - 1);
+		}
+	}
+
+	private bool TryClassifyNestedMembers(string resultField, Expression sourceExpression)
 	{
 		if (sourceExpression is NewExpression { Members: not null } newExpression)
 		{
