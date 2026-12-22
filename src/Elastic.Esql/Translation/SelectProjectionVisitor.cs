@@ -145,11 +145,12 @@ internal sealed class SelectProjectionVisitor(EsqlTranslationContext context) : 
 
 	/// <summary>
 	/// <c>EsqlMetadata.SourceAs(o.Member)</c> fills a member of the row; as the row itself, in
-	/// <c>Select(o => EsqlMetadata.SourceAs(o.Lines))</c>, it has no member to fill, and is refused.
+	/// <c>Select(o => EsqlMetadata.SourceAs(o.Lines))</c>, it has no member to fill, and is refused, under a cast or an
+	/// <c>as</c> as well.
 	/// </summary>
 	private static void ThrowIfReadsAMemberAsTheRow(Expression body)
 	{
-		if (body.UnwrapConvertExpressions().SourceAsMember() is not null)
+		if (body.UnwrapConvertAndAsExpressions().SourceAsMember() is not null)
 		{
 			throw new NotSupportedException(
 				$"{TranslationExtensions.SourceAsName}(o.Member) reads a member of the result row from _source, "

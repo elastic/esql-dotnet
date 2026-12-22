@@ -330,6 +330,43 @@ public class SourceMemberProjectionTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_AValueFromTheDocumentAsTheRowThroughAs_ThrowsNotSupported()
+	{
+		// the as hides nothing: the value still has no member of the row to fill, and it was read as the column
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => EsqlMetadata.SourceAs(o.Reference) as object);
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*has to be the value of one*");
+	}
+
+	[Test]
+	public void Select_AMemberFromTheDocumentAsTheRowThroughAs_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => EsqlMetadata.SourceAs(o.Lines) as object);
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*has to be the value of one*");
+	}
+
+	[Test]
+	public void Select_AMemberFromTheDocumentAsTheRowThroughAsAndACast_ThrowsNotSupported()
+	{
+		var query = CreateQuery<SourcedOrder>()
+			.From("orders")
+			.Select(o => (IEnumerable<SourcedLine>)(EsqlMetadata.SourceAs(o.Lines) as object));
+
+		var act = () => query.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>().WithMessage("*has to be the value of one*");
+	}
+
+	[Test]
 	public void Select_AfterAProjectionFromTheDocument_ThrowsNotSupported()
 	{
 		var query = CreateQuery<SourcedOrder>()
