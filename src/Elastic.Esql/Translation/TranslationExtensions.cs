@@ -71,6 +71,18 @@ internal static class TranslationExtensions
 	}
 
 	/// <summary>
+	/// The expression without any cast or <c>as</c> around it, whatever the types: for a check that refuses what it finds,
+	/// which an <c>as</c> must not hide any more than a cast does.
+	/// </summary>
+	public static Expression UnwrapConvertAndAsExpressions(this Expression expression)
+	{
+		while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs } conversion)
+			expression = conversion.Operand;
+
+		return expression;
+	}
+
+	/// <summary>
 	/// The expression without the conversions that hand its value on as it is: a cast with no operator, or an <c>as</c>, to
 	/// a type the value already is, such as <c>object</c>, a base type or its own nullable form. A numeric conversion, or
 	/// one an operator defines, stays.

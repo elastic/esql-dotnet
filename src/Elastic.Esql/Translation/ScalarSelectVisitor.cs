@@ -365,8 +365,8 @@ internal sealed class ScalarSelectVisitor : ExpressionVisitor
 
 	// The outermost conversion that can change a value. An operator applied to the row itself, when the rows are objects,
 	// computes a value from its members that no column holds, whatever type it returns, as (double)order or
-	// (Summary)order; applied to the value of a column, or to rows that hold a single value, as those of
-	// Select(q => q.Quantity), it converts that value, as before.
+	// (Summary)order, also through a cast or an as, as (Summary)(order as Base); applied to the value of a column, or to
+	// rows that hold a single value, as those of Select(q => q.Quantity), it converts that value, as before.
 	private sealed class ValueChangingConversionFinder(ParameterExpression? objectRow) : ExpressionVisitor
 	{
 		public UnaryExpression? Found { get; private set; }
@@ -381,7 +381,7 @@ internal sealed class ScalarSelectVisitor : ExpressionVisitor
 		}
 
 		private bool ConvertsTheObjectRow(UnaryExpression convert) =>
-			objectRow is not null && convert.Method is not null && convert.Operand.UnwrapConvertExpressions() == objectRow;
+			objectRow is not null && convert.Method is not null && convert.Operand.UnwrapConvertAndAsExpressions() == objectRow;
 	}
 
 	// A conversion to an integral type from one that is not integral, or from an integral type it cannot hold every

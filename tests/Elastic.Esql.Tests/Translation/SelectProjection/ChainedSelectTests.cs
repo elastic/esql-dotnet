@@ -294,6 +294,46 @@ public class ChainedSelectTests : EsqlTestBase
 	}
 
 	[Test]
+	public void Select_TheRowThroughAsConvertedByAnOperator_ThrowsNotSupported()
+	{
+		// the as hands on the row itself: the operator computes Quantity + 7 from it, which no column holds
+		var act = () => CreateQuery<ConvertibleQuantity>()
+			.From("amounts")
+			.Keep("quantity")
+			.Select(q => (SourcedLine)(q as DerivedQuantity)!)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts DerivedQuantity to SourcedLine can change the value*");
+	}
+
+	[Test]
+	public void Select_TheRowThroughAsConvertedToDoubleByAnOperator_ThrowsNotSupported()
+	{
+		var act = () => CreateQuery<ConvertibleQuantity>()
+			.From("amounts")
+			.Keep("quantity")
+			.Select(q => (double)(q as DerivedQuantity)!)
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts DerivedQuantity to Double can change the value*");
+	}
+
+	[Test]
+	public void Select_TheRowThroughAsAndACastConvertedByAnOperator_ThrowsNotSupported()
+	{
+		var act = () => CreateQuery<ConvertibleQuantity>()
+			.From("amounts")
+			.Keep("quantity")
+			.Select(q => (SourcedLine)(ConvertibleQuantity)(q as object))
+			.ToString();
+
+		_ = act.Should().Throw<NotSupportedException>()
+			.WithMessage("A Select that converts ConvertibleQuantity to SourcedLine can change the value*");
+	}
+
+	[Test]
 	public void Select_AnObjectBuiltUnderAsConvertedByAnOperator_ThrowsNotSupported()
 	{
 		var act = () => CreateQuery<ConvertibleQuantity>()
